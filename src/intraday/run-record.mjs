@@ -17,28 +17,34 @@ export function readIntradayRun(stateDir) {
 
 const GOOD = ['captured', 'nothing_new'];
 
-// `kept` ({ branch, reason }[]) is the landing's leftovers; `queued` is their branches.
-// A condition is notified once: only when outcome, reason or kept set differ from the last record.
+// A rules problem the next run fixes by itself (the fetch failed) waits like a pending check.
+const WAITING = [...WAIT_REASONS, 'fetch_failed'];
+
+// `kept` ({ branch, reason }[]) is the landing's leftovers; `queued` is their branches and
+// `needsPerson` the `branch:reason` pairs whose reason is not a wait. Each condition is notified
+// once: the outcome one when outcome or reason change, the kept one when the needsPerson set changes.
+// reason 'lock_held' (another run holds the lock and lands the queue) never notifies.
 export function recordIntradayRun({ stateDir, machine, env, now = new Date(), outcome, reason = null, landed = [], kept = [], t }) {
   const previous = readIntradayRun(stateDir);
   const queued = kept.map((k) => k.branch);
+  const needsPerson = kept.filter((k) => !WAITING.includes(k.reason)).map((k) => `${k.branch}:${k.reason}`).sort();
   const record = {
     at: now.toISOString(),
     outcome,
     reason,
     landed,
     queued,
+    needsPerson,
     lastGoodAt: GOOD.includes(outcome) ? now.toISOString() : (previous?.lastGoodAt ?? null),
   };
   ensureStateDir(stateDir);
   writePrivate(join(stateDir, STATE_FILES.LAST_RUN_INTRADAY), `${JSON.stringify(record, null, 2)}\n`);
-  const needsPerson = kept.filter((k) => !WAIT_REASONS.includes(k.reason));
-  const condition = outcome === 'connector_missing' || outcome === 'stopped' || needsPerson.length > 0;
-  const sameKept = JSON.stringify(previous?.queued ?? []) === JSON.stringify(queued);
-  const unchanged = previous !== null && previous.outcome === outcome && (previous.reason ?? null) === reason && sameKept;
-  if (!condition || unchanged) return;
-  const text = needsPerson.length > 0 && outcome !== 'connector_missing' && outcome !== 'stopped'
-    ? t('intraday.notify_kept', { branches: needsPerson.map((k) => `${k.branch} (${k.reason})`).join(', ') })
-    : t(outcome === 'stopped' ? 'intraday.notify_stopped' : 'intraday.notify_connector_missing', { reason: reason ?? '' });
-  notify({ machine, env, text });
+  if (reason === 'lock_held') return;
+  const stopOutcome = outcome === 'connector_missing' || outcome === 'stopped';
+  if (stopOutcome && !(previous !== null && previous.outcome === outcome && (previous.reason ?? null) === reason)) {
+    notify({ machine, env, text: t(outcome === 'stopped' ? 'intraday.notify_stopped' : 'intraday.notify_connector_missing', { reason: reason ?? '' }) });
+  }
+  if (needsPerson.length > 0 && JSON.stringify(previous?.needsPerson ?? []) !== JSON.stringify(needsPerson)) {
+    notify({ machine, env, text: t('intraday.notify_kept', { branches: needsPerson.map((n) => n.replace(':', ' (') + ')').join(', ') }) });
+  }
 }

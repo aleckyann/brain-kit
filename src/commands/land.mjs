@@ -54,6 +54,8 @@ export async function runLand(argv, io, t, deps = {}) {
   } catch (error) {
     if (error instanceof GuardError) {
       io.stderr.write(`${t(error.messageKey, error.params)}\n`);
+      // R25: whoever holds the lock lands the queue; this session is done, so its record and lease close anyway.
+      if (intraday && error.exitCode === EXIT.TEMPFAIL) closeIntradayRun({ root, env, outcome, reason: 'lock_held', closing: { landed: [], kept: [] }, t, io });
       return error.exitCode;
     }
     throw error;
@@ -99,12 +101,12 @@ export async function runLand(argv, io, t, deps = {}) {
 }
 
 // Never throws: the run's own record and lease must not turn a landing into a failure.
-function closeIntradayRun({ root, env, outcome, closing, t, io }) {
+function closeIntradayRun({ root, env, outcome, reason = null, closing, t, io }) {
   const stateDir = stateDirFor(root, env);
   let machine = null;
   try { machine = loadMachine(stateDir); } catch { /* no machine file: no notification */ }
   try {
-    recordIntradayRun({ stateDir, machine, env, outcome, landed: closing.landed.map((r) => r.number), kept: closing.kept, t });
+    recordIntradayRun({ stateDir, machine, env, outcome, reason, landed: closing.landed.map((r) => r.number), kept: closing.kept, t });
   } catch (error) {
     io.stderr.write(`${t('land.record_failed', { detail: error.code ?? error.message })}\n`);
   }

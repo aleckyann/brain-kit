@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { runLand } from '../src/commands/land.mjs';
 import { EXIT } from '../src/exit-codes.mjs';
 import { createTranslator } from '../src/lang.mjs';
+import { acquireLock } from '../src/guards/lock.mjs';
+import { enqueue } from '../src/landing/queue.mjs';
 import { readLease, writeLease } from '../src/intraday/lease.mjs';
 import { readIntradayRun } from '../src/intraday/run-record.mjs';
 import { STATE_FILES } from '../src/state.mjs';
@@ -126,4 +128,44 @@ test('R22: the config fetch gets 15s per remote call and the queue the deadline 
   });
   assert.equal(fetchTimeout, 5);
   assert.equal(deadline, 0);
+});
+
+test('I1: [red] then [red, slow] then [red] notifies once for red', async () => {
+  const w = setup();
+  const red = { branch: 'red', reason: 'checks_failed' };
+  const slow = { branch: 'slow', reason: 'checks_pending' };
+  for (const kept of [[red], [red, slow], [red]]) await land(w, ['--intraday', '--outcome', 'captured'], { result: queueResult({ kept }) });
+  assert.equal(w.notified().length, 1);
+  assert.deepEqual(readIntradayRun(w.env.BRAIN_KIT_STATE_DIR).needsPerson, ['red:checks_failed']);
+  assert.deepEqual(readIntradayRun(w.env.BRAIN_KIT_STATE_DIR).queued, ['red']);
+});
+
+test('R25: with the lock held, --intraday still records the run, removes the lease, never notifies and exits 75', async () => {
+  const w = setup();
+  assert.equal(writeLease(w.vault, { env: w.env }).ok, true);
+  const holder = acquireLock(w.vault, { command: 'curate', env: w.env });
+  let run;
+  try {
+    run = await land(w, ['--intraday', '--outcome', 'connector_missing'], { env: w.env });
+  } finally { holder.release(); }
+  assert.equal(run.code, EXIT.TEMPFAIL, run.stderr);
+  const record = readIntradayRun(w.env.BRAIN_KIT_STATE_DIR);
+  assert.equal(record.outcome, 'connector_missing');
+  assert.equal(record.reason, 'lock_held');
+  assert.deepEqual(record.landed, []);
+  assert.deepEqual(record.queued, []);
+  assert.equal(readLease(w.vault, { env: w.env }).state, 'absent');
+  assert.equal(w.notified().length, 0);
+});
+
+test('R26: a fetch that failed waits (no notice), a config that is missing or invalid notifies once; the reason stays in the record', async () => {
+  const w = setup();
+  assert.equal(enqueue(w.vault, { branch: 'bot/x', commit: 'a'.repeat(40), at: '2026-12-02T00:00:00.000Z', opened: true }, { env: w.env }).ok, true);
+  const dir = w.env.BRAIN_KIT_STATE_DIR;
+  await land(w, ['--intraday', '--outcome', 'captured'], { landingConfig: () => ({ config: null, problem: 'fetch_failed' }) });
+  assert.equal(w.notified().length, 0);
+  assert.deepEqual(readIntradayRun(dir).queued, ['bot/x']);
+  for (let i = 0; i < 2; i += 1) await land(w, ['--intraday', '--outcome', 'captured'], { landingConfig: () => ({ config: null, problem: 'config_invalid' }) });
+  assert.equal(w.notified().length, 1);
+  assert.match(w.notified()[0], /bot\/x \(config_invalid\)/);
 });
