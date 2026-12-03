@@ -1,12 +1,16 @@
-// The landing queue and the landed log: both live in the git common dir, so
-// every linked worktree and every environment sees the same two files.
+// The landing queue, the landed log and the record of the queue's notices: all
+// live in the git common dir, so every linked worktree, every environment and
+// both routines see the same files.
 import { appendFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { locateRepository } from '../guards/location.mjs';
 import { RECORD_GUARD_WAIT_MS, readRecordFile, rewriteRecord } from '../guards/proposed.mjs';
+import { writePrivate } from '../state.mjs';
+import { WAIT_REASONS } from './verdict.mjs';
 
 const QUEUE_NAME = 'brain-kit-to-land.json';
 const LANDED_NAME = 'brain-kit-landed.jsonl';
+const NOTIFIED_NAME = 'brain-kit-notified.json';
 const KEY = 'entries';
 const COMMIT = /^[0-9a-f]{40}$/;
 
@@ -23,6 +27,7 @@ export function isQueueEntry(e) {
 
 export const queuePath = (root, env = process.env) => join(locateRepository(root, env).commonDir, QUEUE_NAME);
 export const landedLogPath = (root, env = process.env) => join(locateRepository(root, env).commonDir, LANDED_NAME);
+export const notifiedPath = (root, env = process.env) => join(locateRepository(root, env).commonDir, NOTIFIED_NAME);
 
 const codeOf = (error) => (typeof error.code === 'string' ? error.code : 'error');
 
@@ -102,4 +107,54 @@ export function readLanded(root, { env = process.env, since = null } = {}) {
     else if (since === null || Date.parse(record.at) >= since.getTime()) records.push(record);
   }
   return { records, corrupt };
+}
+
+// Ruling R42: the reasons a kept entry only waits on, in both routines: the
+// verdict's, a fetch that failed and a pull request gh could not show. A wait is
+// told once it has waited this long, by its queue entry's `at`.
+export const NOTICE_WAITS = Object.freeze([...WAIT_REASONS, 'fetch_failed', 'view_failed']);
+const WAIT_NOTICE_MS = 2 * 60 * 60 * 1000;
+
+// Ruling R42, one notice rule for the queue in both routines: of the kept entries
+// ({ branch, reason }), those a person is told about now. A wait is due once its
+// queue entry has waited more than two hours, anything else at once, and each
+// `branch:reason` once, whichever routine meets it first: the record
+// ({ "<branch>:<reason>": "<at>" }) is pruned of branches neither queued nor kept.
+// A record that does not read counts as empty and is rewritten; one that cannot
+// be written is told again later. Callers hold the kit lock. Never throws.
+export function dueNotices(root, kept, { env = process.env, now = new Date() } = {}) {
+  let file;
+  try {
+    file = notifiedPath(root, env);
+  } catch {
+    return [];
+  }
+  let told = {};
+  try {
+    const value = JSON.parse(readFileSync(file, 'utf8'));
+    if (isObject(value)) told = value;
+  } catch {
+    // None yet, or not a record: as empty.
+  }
+  const queue = readQueue(root, env);
+  const queuedAt = new Map(queue.entries.map((e) => [e.branch, Date.parse(e.at)]));
+  const live = new Set([...queuedAt.keys(), ...kept.map((k) => k.branch)]);
+  // A queue that cannot be read says nothing about which branches are gone.
+  const known = queue.state === 'ok' || queue.state === 'absent';
+  const next = Object.fromEntries(Object.entries(told).filter(([key]) => !known || live.has(key.slice(0, key.lastIndexOf(':')))));
+  const due = kept.filter((k) => {
+    if (`${k.branch}:${k.reason}` in next) return false;
+    if (!NOTICE_WAITS.includes(k.reason)) return true;
+    const at = queuedAt.get(k.branch);
+    return at !== undefined && now.getTime() - at > WAIT_NOTICE_MS;
+  });
+  for (const k of due) next[`${k.branch}:${k.reason}`] = now.toISOString();
+  if (JSON.stringify(next) !== JSON.stringify(told)) {
+    try {
+      writePrivate(file, `${JSON.stringify(next, null, 2)}\n`);
+    } catch {
+      // Told now all the same; the next run tells it again.
+    }
+  }
+  return due;
 }

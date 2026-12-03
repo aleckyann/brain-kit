@@ -142,3 +142,36 @@ test('a vault whose block list lacks landed writes no cursor', async () => {
   await w.run(NOW);
   assert.ok(!existsSync(w.cursorFile));
 });
+
+// Ruling R39: the landed block says when the meeting routine has read nothing for a day.
+const intradayRun = (state, fields) => writeFileSync(join(state, 'last-run-intraday.json'), JSON.stringify({ at: '2026-12-02T11:00:00.000Z', outcome: 'failed', reason: null, landed: [], queued: [], needsPerson: [], ...fields }));
+const ROUTINE_ON = { intraday: { enabled: true }, vault: { timezone: 'UTC' } };
+
+test('landed says when the meeting routine has read nothing for more than 24 hours, in both packs', () => {
+  const r = repo();
+  intradayRun(r.state, { lastGoodAt: '2026-12-01T10:00:00.000Z' });
+  const got = landedFacts({ root: r.dir, stateDir: r.state, now: NOW, env: ENV, config: ROUTINE_ON });
+  assert.deepEqual(got.silent, { since: '2026-12-01T10:00:00.000Z', outcome: 'failed' });
+  for (const lang of ['en', 'pt-BR']) {
+    const config = JSON.parse(readFileSync(join(KIT_ROOT, 'lang', lang, 'config.defaults.json'), 'utf8'));
+    config.lang = lang;
+    config.vault.timezone = 'UTC';
+    const { blocks, problems } = briefingBlocks({ ...config, briefing: { ...config.briefing, blocks: ['landed'] } }, r.dir);
+    const t = createTranslator(lang);
+    const text = renderBlocks({ blocks, problems, facts: { landed: got, pending: { overdue: [], today: [], upcoming: [], undated: [], problems: [] } }, config, root: r.dir, t, kit: 'kit', log: 'log.md' });
+    assert.ok(text.includes(t('briefing.landed_silent', { since: '01/12/2026 10:00', outcome: 'failed' })), `${lang}: ${text}`);
+  }
+});
+
+test('landed says nothing of the routine within 24 hours or with it off; with no good run ever, since its first record', () => {
+  const r = repo();
+  intradayRun(r.state, { lastGoodAt: '2026-12-01T13:00:00.000Z' });
+  assert.equal(landedFacts({ root: r.dir, stateDir: r.state, now: NOW, env: ENV, config: ROUTINE_ON }).silent, null);
+  intradayRun(r.state, { lastGoodAt: '2026-11-01T13:00:00.000Z' });
+  assert.equal(landedFacts({ root: r.dir, stateDir: r.state, now: NOW, env: ENV, config: { intraday: { enabled: false } } }).silent, null);
+  assert.equal(facts(r).silent, null, 'no configuration handed in: the routine is not on');
+  intradayRun(r.state, { lastGoodAt: null, firstAt: '2026-11-30T09:00:00.000Z', outcome: 'connector_missing' });
+  assert.deepEqual(landedFacts({ root: r.dir, stateDir: r.state, now: NOW, env: ENV, config: ROUTINE_ON }).silent, { since: '2026-11-30T09:00:00.000Z', outcome: 'connector_missing' });
+  const none = repo();
+  assert.equal(landedFacts({ root: none.dir, stateDir: none.state, now: NOW, env: ENV, config: ROUTINE_ON }).silent, null, 'no record yet: nothing to say');
+});

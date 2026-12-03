@@ -33,6 +33,7 @@ import { pathEntries } from '../platform.mjs';
 import { run as runCommand } from '../exec.mjs';
 import { STATE_FILES } from '../state.mjs';
 import { readLanded, readQueue as readLandingQueue } from '../landing/queue.mjs';
+import { readIntradayRun } from '../intraday/run-record.mjs';
 import { openIncidents, readIncidents } from '../incidents.mjs';
 import { walkVault as realWalkVault } from '../vault.mjs';
 import { listPublishable as realListPublishable, noteFileSet } from '../file-set.mjs';
@@ -207,8 +208,11 @@ function incidentFacts(stateDir, now, tz) {
 // What the kit merged since the previous briefing (the cursor `prompt
 // briefing` writes; the last 24 hours the first time) and the branches the
 // landing queue still holds. Never throws: a log that cannot be read is a
-// `problem` code, and a corrupt line is counted into one.
-export function landedFacts({ root, stateDir, now, env }) {
+// `problem` code, and a corrupt line is counted into one. `silent` (ruling
+// R39): with the meeting routine on in `config`, the last good run it
+// recorded when that is more than a day old, or its first record when it never
+// had one, with its last outcome; null otherwise.
+export function landedFacts({ root, stateDir, now, env, config = null }) {
   let since = new Date(now.getTime() - DAY_MS);
   try {
     const cursor = Date.parse(JSON.parse(readFileSync(join(stateDir, STATE_FILES.BRIEFING_CURSOR), 'utf8')).landedUntil);
@@ -227,7 +231,17 @@ export function landedFacts({ root, stateDir, now, env }) {
   }
   const queue = readLandingQueue(root, env);
   if (problem === null && (queue.state === 'invalid' || queue.state === 'unreadable')) problem = `queue_${queue.state}`;
-  return { since: since.toISOString(), records, pending: queue.entries.map((entry) => entry.branch), problem };
+  return { since: since.toISOString(), records, pending: queue.entries.map((entry) => entry.branch), problem, silent: routineSilence(config, stateDir, now) };
+}
+
+function routineSilence(config, stateDir, now) {
+  if (config?.intraday?.enabled !== true) return null;
+  const run = readIntradayRun(stateDir);
+  if (run === null) return null;
+  const good = typeof run.lastGoodAt === 'string' ? Date.parse(run.lastGoodAt) : NaN;
+  if (!Number.isNaN(good) && now.getTime() - good <= DAY_MS) return null;
+  const since = Number.isNaN(good) ? run.firstAt ?? run.at : run.lastGoodAt;
+  return typeof since === 'string' ? { since, outcome: run.outcome ?? null } : null;
 }
 
 // Each source a round reads (curate's own active list), with its watermark
@@ -428,6 +442,6 @@ export function briefingFacts({ root, config, machine = null, stateDir, now = ne
     questions: questionFacts(stateDir, config, today, env),
     incidents: incidentFacts(stateDir, now, tz),
     marks: markFacts(stateDir, today, config),
-    landed: landedFacts({ root, stateDir, now, env }),
+    landed: landedFacts({ root, stateDir, now, env, config }),
   };
 }

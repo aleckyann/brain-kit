@@ -214,7 +214,12 @@ its own) lands the queue (part C), writes
 `last-run-intraday.json` in the vault's state dir (`{ at, outcome, landed,
 queued, reason }`, a name added to `STATE_FILES`), removes the lease, and
 notifies once per condition (`connector_missing`, a pull request that cannot
-land). It never touches `last-run.json`, the watermark or `incidents.jsonl`.
+land, by part C's shared rule). It never touches `last-run.json`, the
+watermark or `incidents.jsonl`. Whatever the outcome, a routine whose last
+good run (`captured` or `nothing_new`; with none, its first record) is more
+than six hours old when another outcome is recorded is notified once per
+`lastGoodAt` value (ruling R39), and the briefing's `landed` block says so
+once it is more than a day old (part D).
 
 The daily round's meeting-notes block learns the marker rule too
 (`sources.meeting_notes.marker`, rendered into the block and so into any curate
@@ -295,11 +300,21 @@ does not lets the routine write nothing, or write and block every run.
   it); `prompt intraday` step 3; `land --intraday`; and by hand. Pull requests
   opened by hand in a session land at the next routine run.
 - **Fail-closed**: a `curate` run whose queue is not empty after its starting
-  landing does not start the model; it exits with reason `landing_pending`,
-  notified only when the reason or the pending branch changed since the previous
-  run. The routine stops the same way (step 3). A capture waiting to land is
+  landing does not start the model; it exits with reason `landing_pending`.
+  The routine stops the same way (step 3). A capture waiting to land is
   never captured again, and a red default branch stops curation with one
   notification.
+- **Notices** (ruling R42, one rule for both routines): a kept entry whose
+  reason is a wait (the verdict's waits, `fetch_failed`, `view_failed`) is
+  notified only once its queue entry has waited more than two hours; one that
+  needs a person at once. What was notified is recorded once for both
+  routines, `<commonDir>/brain-kit-notified.json` (`{ "<branch>:<reason>":
+  "<at>" }`, pruned of branches no longer queued), so a red pull request is
+  notified once across both, and no `offline` or `lock_held` record resets it.
+  Conditions that are not about one queued entry (`connector_missing`,
+  `stopped`, a queue that cannot be read) keep each routine's own
+  once-per-change rule. A rules problem holds every queued entry with that
+  problem as its reason, in both routines.
 - Merge commits, as the repository's history uses.
 
 ### D. Review after the fact
@@ -307,7 +322,10 @@ does not lets the routine write nothing, or write and block every run.
 A kit briefing block, `landed`: what the kit merged since the previous briefing
 (from the landed log; a cursor written when `prompt briefing` renders, first
 time the last 24 hours), with number, title and link, and the pull requests the
-queue still holds with their reason. In the default block list of both packs.
+queue still holds with their reason. With the meeting routine on, one more
+line when its last good run is more than 24 hours old, or it has records but
+never had one: "the meeting routine has read nothing since DD/MM/YYYY HH:MM
+(last outcome: ...)" (ruling R39). In the default block list of both packs.
 
 ### E. Texts that say "a person merges"
 

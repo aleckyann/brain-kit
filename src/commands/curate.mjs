@@ -178,8 +178,7 @@ import { promptOutsideVault, renderCuratePrompt } from './prompt.mjs';
 import { privacyLine } from '../privacy-policy.mjs';
 import { landingConfig } from '../landing/config.mjs';
 import { landQueue } from '../landing/land.mjs';
-import { holdsAnything, readQueue } from '../landing/queue.mjs';
-import { WAIT_REASONS } from '../landing/verdict.mjs';
+import { dueNotices, holdsAnything, readQueue } from '../landing/queue.mjs';
 import { LEASE_TTL_MS, readLease } from '../intraday/lease.mjs';
 import { fastForwardVault, prepareKitWorktree } from '../worktree.mjs';
 
@@ -1001,12 +1000,17 @@ function heldOf(root, env, why = new Map(), fallback = 'not_landed') {
 // One pass of the landing step (spec part C), never thrown: what last-run
 // keeps of it, and what the queue still holds afterwards. `rules` is
 // landingConfig's answer (ruling R20): without a configuration nothing
-// merges, and every queued entry is held with the reason there is none. A
-// landQueue that throws (a signal ending its wait included, ruling R21) holds
-// the queue as `landing_failed`.
+// merges, and every queued entry is kept with the reason there is none, as
+// runLanding keeps it for the meeting routine, so one notice rule reads both
+// (ruling R42). A landQueue that throws (a signal ending its wait included,
+// ruling R21) holds the queue as `landing_failed`.
 async function landingPass(root, rules, env, options, log) {
-  let result = { landed: [], kept: [], dropped: [], problem: rules.problem };
-  if (rules.problem === null) {
+  let result;
+  if (rules.problem !== null) {
+    const queue = readQueue(root, env);
+    const unreadable = queue.state === 'invalid' || queue.state === 'unreadable';
+    result = { landed: [], kept: queue.entries.map((e) => ({ branch: e.branch, reason: rules.problem })), dropped: [], problem: unreadable ? 'queue_unreadable' : null };
+  } else {
     try {
       result = await landQueue(root, { config: rules.config, env, ...options });
     } catch (error) {
@@ -1023,22 +1027,17 @@ function landingPendingReason(t, held) {
   return t('curate.reason.landing_pending', { branches: held });
 }
 
-// What a person must act on after one landing pass, as one comparable value
-// ('' when nothing): the pass's own problem (no rules, a queue that cannot be
-// read or landed), and each pull request kept for a reason that is not a wait
-// (WAIT_REASONS, ruling R19).
-function actionKey(pass) {
-  const kept = (Array.isArray(pass?.kept) ? pass.kept : []).filter((k) => !WAIT_REASONS.includes(k?.reason)).map((k) => `${k?.branch} ${k?.reason}`).sort();
-  return (typeof pass?.problem === 'string' ? [pass.problem, ...kept] : kept).join('\n');
+// A landing pass's own problem (a queue that cannot be read or landed), '' when
+// none. Not about one pull request, so it keeps the round's own once-per-change
+// rule: said when it differs from what stopped the last round at its start (a
+// closing pass says no problem). Kept pull requests follow the rule both
+// routines share instead (ruling R42, dueNotices).
+function passProblem(pass) {
+  return typeof pass?.problem === 'string' ? pass.problem : '';
 }
 
-// What the last round already told a person: its closing pass's kept pull
-// requests when it reached one (a closing pass notifies no problem), else
-// what stopped it at the start. Measured against this, a condition is
-// notified once, whichever pass meets it next.
-function lastActionKey(previous) {
-  if (previous?.landing?.end) return actionKey({ kept: previous.landing.end.kept });
-  return previous?.reasonCode === 'landing_pending' ? actionKey(previous.landing?.start) : '';
+function lastProblem(previous) {
+  return previous?.reasonCode === 'landing_pending' ? passProblem(previous.landing?.start) : '';
 }
 
 // The environment the model runs with: the caller's, the round's token
@@ -1257,7 +1256,7 @@ export async function runCurate(argv, io, t, deps = {}) {
       }
     }
   }
-  return finishRound({ run, io, log, stateDir, machine, env, started, lock, writeLastRun: !parsed.check, check: parsed.check, notices, previous: previousRun });
+  return finishRound({ run, io, log, root, stateDir, machine, env, started, lock, writeLastRun: !parsed.check, check: parsed.check, notices, previous: previousRun });
 
   // 3b (spec part B). A fresh lease is a meeting routine session at work. The
   // round waits with the lock released, so the routine's propose and land can
@@ -2142,10 +2141,7 @@ export async function runCurate(argv, io, t, deps = {}) {
       log('land', summary);
       // Ruling R37: what the closing landing merged reaches the person's checkout too.
       if (inWorktree && summary.landed.length > 0) log('fast_forward', fastForwardVault(root, { env }));
-      const acting = summary.kept.filter((k) => !WAIT_REASONS.includes(k.reason));
-      if (actionKey({ kept: acting }) !== lastActionKey(previousRun)) {
-        for (const k of acting) notices.push(t('curate.notice_landing_kept', { branch: k.branch, reason: k.reason }));
-      }
+      for (const k of dueNotices(root, summary.kept, { env })) notices.push(t('curate.notice_landing_kept', { branch: k.branch, reason: k.reason }));
     }
 
     // 16. The exit, first match wins.
@@ -2339,9 +2335,10 @@ function recordIncident(run, stateDir, log) {
 // `notices` are the round's other notifications (a best-effort connector
 // source whose state changed, a pull request kept in the landing queue),
 // sent whatever the exit, one each. `previous` is the last round's record:
-// a queue that stops this round with nothing new for a person to act on
-// (lastActionKey) is not notified again.
-function finishRound({ run, io, log, stateDir, machine, env, started, lock, writeLastRun, check, notices = [], previous = null }) {
+// a queue that stops this round is said only for a pass problem that changed
+// (lastProblem) or a kept pull request due under the rule both routines share
+// (ruling R42, dueNotices, asked under the lock).
+function finishRound({ run, io, log, root = null, stateDir, machine, env, started, lock, writeLastRun, check, notices = [], previous = null }) {
   run.durationMs = Date.now() - started;
   pruneLogs(stateDir, machine);
   const exit = run.exit ?? EXIT.FAILURE;
@@ -2368,11 +2365,11 @@ function finishRound({ run, io, log, stateDir, machine, env, started, lock, writ
     }
   }
   log('exit', { exit, reasonCode: run.reasonCode, reason: run.reason, check });
+  // A queue stops every round it holds, but is said only for what is due now.
+  const pass = run.reasonCode === 'landing_pending' ? run.landing.start : null;
+  const due = pass === null || root === null ? [] : dueNotices(root, Array.isArray(pass?.kept) ? pass.kept : [], { env });
+  const quiet = pass !== null && due.length === 0 && (passProblem(pass) === '' || passProblem(pass) === lastProblem(previous));
   if (lock !== null) lock.release();
-  // A queue stops every round it holds, but is notified only for what a
-  // person must act on, once per change (ruling R19).
-  const acting = run.reasonCode === 'landing_pending' ? actionKey(run.landing.start) : null;
-  const quiet = acting !== null && (acting === '' || acting === lastActionKey(previous));
   if (exit !== EXIT.OK && !quiet) notify({ machine, env, text: run.reason ?? String(exit), log });
   for (const text of notices) {
     log('notify_state', { text });

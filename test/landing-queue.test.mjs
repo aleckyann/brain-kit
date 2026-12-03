@@ -2,10 +2,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { appendLanded, dropFromQueue, enqueue, landedLogPath, queuePath, readLanded, readQueue } from '../src/landing/queue.mjs';
+import { appendLanded, dropFromQueue, dueNotices, enqueue, landedLogPath, notifiedPath, queuePath, readLanded, readQueue } from '../src/landing/queue.mjs';
 
 const git = (cwd, ...args) => {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8' });
@@ -82,4 +82,48 @@ test('readLanded returns records at or after since and counts corrupt lines', ()
   assert.deepEqual(since.records.map((r) => r.number), [2]);
   assert.equal(since.corrupt, 2);
   assert.equal(readLanded(dir).records.length, 2);
+});
+
+// Ruling R42: one rule for the queue notices of both routines, recorded once in the common dir.
+const AT = Date.parse('2026-12-02T10:00:00.000Z');
+const later = (minutes) => new Date(AT + minutes * 60000);
+
+test('dueNotices: a reason a person must act on is due at once, and only once', () => {
+  const dir = repo();
+  enqueue(dir, entry('curador/red'));
+  const red = { branch: 'curador/red', reason: 'checks_failed' };
+  assert.deepEqual(dueNotices(dir, [red], { now: later(1) }), [red]);
+  assert.deepEqual(dueNotices(dir, [red], { now: later(2) }), [], 'told already');
+  assert.deepEqual(JSON.parse(readFileSync(notifiedPath(dir), 'utf8')), { 'curador/red:checks_failed': later(1).toISOString() });
+  // The same branch kept for another reason is another condition.
+  const conflict = { branch: 'curador/red', reason: 'conflicting' };
+  assert.deepEqual(dueNotices(dir, [conflict], { now: later(3) }), [conflict]);
+});
+
+test('dueNotices: a wait is due only once its queue entry has waited more than two hours', () => {
+  const dir = repo();
+  enqueue(dir, entry('curador/slow'));
+  for (const reason of ['checks_pending', 'checks_missing', 'mergeable_unknown', 'deadline', 'fetch_failed', 'view_failed']) {
+    const slow = { branch: 'curador/slow', reason };
+    assert.deepEqual(dueNotices(dir, [slow], { now: later(119) }), [], reason);
+    assert.deepEqual(dueNotices(dir, [slow], { now: later(121) }), [slow], reason);
+    assert.deepEqual(dueNotices(dir, [slow], { now: later(240) }), [], `${reason}: once`);
+  }
+  // A wait for a branch the queue does not hold has no age to measure: never due.
+  assert.deepEqual(dueNotices(dir, [{ branch: 'curador/gone', reason: 'checks_pending' }], { now: later(600) }), []);
+});
+
+test('dueNotices: branches neither queued nor kept are pruned; a record that does not read is rewritten', () => {
+  const dir = repo();
+  enqueue(dir, entry('curador/a'));
+  enqueue(dir, entry('curador/b'));
+  const a = { branch: 'curador/a', reason: 'checks_failed' };
+  const b = { branch: 'curador/b', reason: 'conflicting' };
+  dueNotices(dir, [a, b], { now: later(1) });
+  dropFromQueue(dir, 'curador/a');
+  assert.deepEqual(dueNotices(dir, [b], { now: later(2) }), []);
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(notifiedPath(dir), 'utf8'))), ['curador/b:conflicting']);
+  writeFileSync(notifiedPath(dir), '{ not json');
+  assert.deepEqual(dueNotices(dir, [b], { now: later(3) }), [b], 'an unreadable record counts as empty');
+  assert.deepEqual(JSON.parse(readFileSync(notifiedPath(dir), 'utf8')), { 'curador/b:conflicting': later(3).toISOString() });
 });

@@ -180,8 +180,11 @@ once broke a real routine.
    tip ([below](#auto-merge-the-kit-worktree-and-the-meeting-routine)). Anything still
    queued afterwards, or a queue that cannot be read, stops the round before any model:
    exit 75, `reasonCode` `landing_pending`, so a capture waiting to land is never captured
-   a second time. It is notified only for what a person must act on, once per change of
-   condition. A wait (checks still running) is not notified.
+   a second time. It is notified by the rule the meeting routine shares
+   ([below](#auto-merge-the-kit-worktree-and-the-meeting-routine)): a pull request kept for
+   a reason a person must act on at once, a wait only once it has waited more than two
+   hours, and each condition once, whichever routine meets it first. A queue that cannot be
+   read is notified once per change.
 5. **Sync.** The default branch is brought level with its remote. Behind: fast-forward.
    Diverged: exit 1, because retrying cannot fix it and a person has to reconcile the two
    histories. An operation in progress or a dirty tree in the way: exit 75. The reasons
@@ -313,7 +316,7 @@ once broke a real routine.
 
     **15b. The closing landing** (`land` in the log, `landing.end` in `last-run.json`). With
     auto-merge on, the round lands what it just queued, outside the model, once the pull
-    request's checks pass. What stays queued for a reason a person must act on is notified.
+    request's checks pass. What stays queued is notified by the same rule as step 4c.
 16. **The exit code**, first match wins: isolation broken 1; interrupted or timed out 1;
     an expired login 69 (`auth_expired`, [below](#when-the-login-expires)); a spent usage
     limit 75 (`usage_limited`, [below](#when-the-usage-limit-is-spent)); the model failed
@@ -802,9 +805,13 @@ stops landing at the next run on every machine. Each merge is appended to
 **Fail closed.** A round whose queue is not empty after its starting landing does not start
 the model: exit 75, `landing_pending`. The meeting routine stops the same way. So a capture
 waiting to land is never captured twice, and a red default branch stops curation with one
-notification. A pull request kept for a reason a person must act on (red checks, a
-conflict, a path outside the list, a moved head) is notified once per change; a wait is
-not. Only pull requests the kit queued ever land (a `propose` by hand queues too, and the next
+notification. Both routines notify the queue by one rule: a pull request kept for a reason
+a person must act on (red checks, a conflict, a path outside the list, a moved head) is
+notified at once; a wait (checks still running or missing, a mergeable state GitHub has not
+computed, the deadline, a fetch or a `gh pr view` that failed) only once its queue entry has
+waited more than two hours. Each condition (a branch and its reason) is notified once,
+whichever routine meets it first: what was said is recorded in `brain-kit-notified.json` in
+the git common directory, pruned of branches no longer queued. Only pull requests the kit queued ever land (a `propose` by hand queues too, and the next
 run lands it); one opened any other way waits for you, and so does a pull request whose
 head moved after `propose`.
 
@@ -870,7 +877,7 @@ the watermark or `incidents.jsonl`). The outcomes:
 |---|---|
 | `captured` | meetings were recorded; moves `lastGoodAt`, where the next window starts |
 | `nothing_new` | nothing to record; moves `lastGoodAt` |
-| `partial` | an ended meeting was left for a later run (the `max_meetings` cap, no summary yet, a truncated listing): recorded, does not move `lastGoodAt`, no notification |
+| `partial` | an ended meeting was left for a later run (the `max_meetings` cap, no summary yet, a truncated listing): recorded, does not move `lastGoodAt`, no notification of its own |
 | `connector_missing` | the session had no Claude Meetings tools; notified once per condition |
 | `failed` | the session could not finish; keeps `lastGoodAt` |
 
@@ -879,7 +886,11 @@ lock) and `lease_fresh` (another session is at work) record nothing and notify n
 next run tries again. `offline` (the rules could not be fetched) is recorded and never
 notified. The others (`config_invalid`, `lock_unusable`, `auto_merge_off`, `landing_pending`,
 `worktree_failed`, `internal_error`) need a person: they are recorded as `stopped` and
-notified once per condition. The routine costs one session per
+notified once per condition. Whatever the outcome or the stop, a routine that keeps ending
+without a good run (`captured` or `nothing_new`) more than six hours after its last good one
+(or its first record, when it never had one) is notified once per last good run: it has read
+nothing since then. The briefing's `landed` block says the same once a day has passed
+([briefing.md](briefing.md#the-blocks)). The routine costs one session per
 run, about 60 a day at the default schedule, on the same weekly usage limit as the round
 ([When the usage limit is spent](#when-the-usage-limit-is-spent)); a run with nothing new
 ends after one listing and one search.

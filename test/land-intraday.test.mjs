@@ -12,6 +12,7 @@ import { readIntradayRun } from '../src/intraday/run-record.mjs';
 import { intradayWindow } from '../src/intraday/prompt.mjs';
 import { localDay } from '../src/guards/watermark.mjs';
 import { STATE_FILES } from '../src/state.mjs';
+import { shownInstant } from '../src/doctor/checks.mjs';
 import { makeProposeWorld } from './helpers/propose-world.mjs';
 
 const t = createTranslator('en');
@@ -101,7 +102,8 @@ test('partial keeps lastGoodAt and notifies nothing, so the next window still re
   const record = readIntradayRun(dir);
   assert.equal(record.outcome, 'partial');
   assert.equal(record.lastGoodAt, older);
-  assert.deepEqual(w.notified(), []);
+  // No notice of its own (R31); the one notice is R39's, the routine silent since three days.
+  assert.deepEqual(w.notified(), [t('intraday.notify_silent', { since: shownInstant(older), outcome: 'partial' })]);
   const window = intradayWindow({ startDay: '2026-01-01', lastGoodAt: record.lastGoodAt, now: new Date(), tz: 'UTC' });
   assert.equal(window.sinceDay, localDay(new Date(older), 'UTC'));
 });
@@ -178,7 +180,8 @@ test('R25: with the lock held, --intraday still records the run, removes the lea
 
 test('R26: a fetch that failed waits (no notice), a config that is missing or invalid notifies once; the reason stays in the record', async () => {
   const w = setup();
-  assert.equal(enqueue(w.vault, { branch: 'bot/x', commit: 'a'.repeat(40), at: '2026-12-02T00:00:00.000Z', opened: true }, { env: w.env }).ok, true);
+  // Queued just now: under R42 a wait is said only after two hours.
+  assert.equal(enqueue(w.vault, { branch: 'bot/x', commit: 'a'.repeat(40), at: new Date().toISOString(), opened: true }, { env: w.env }).ok, true);
   const dir = w.env.BRAIN_KIT_STATE_DIR;
   await land(w, ['--intraday', '--outcome', 'captured'], { landingConfig: () => ({ config: null, problem: 'fetch_failed' }) });
   assert.equal(w.notified().length, 0);
@@ -186,4 +189,58 @@ test('R26: a fetch that failed waits (no notice), a config that is missing or in
   for (let i = 0; i < 2; i += 1) await land(w, ['--intraday', '--outcome', 'captured'], { landingConfig: () => ({ config: null, problem: 'config_invalid' }) });
   assert.equal(w.notified().length, 1);
   assert.match(w.notified()[0], /bot\/x \(config_invalid\)/);
+});
+
+// Ruling R42: one notice rule for the queue in both routines.
+
+test('R42: a lock_held close in between does not make the routine say a still-red pull request again', async () => {
+  const w = setup();
+  const redKept = queueResult({ kept: [{ branch: 'red', reason: 'checks_failed' }] });
+  await land(w, ['--intraday', '--outcome', 'captured'], { result: redKept });
+  assert.equal(w.notified().length, 1);
+  const holder = acquireLock(w.vault, { command: 'curate', env: w.env });
+  try {
+    assert.equal((await land(w, ['--intraday', '--outcome', 'captured'])).code, EXIT.TEMPFAIL);
+  } finally { holder.release(); }
+  await land(w, ['--intraday', '--outcome', 'captured'], { result: redKept });
+  assert.equal(w.notified().length, 1, 'said once, whatever was recorded in between');
+});
+
+test('R42: a fetch that has failed for more than two hours is said once', async () => {
+  const w = setup();
+  assert.equal(enqueue(w.vault, { branch: 'bot/x', commit: 'a'.repeat(40), at: new Date(Date.now() - 3 * 3600000).toISOString(), opened: true }, { env: w.env }).ok, true);
+  for (let i = 0; i < 2; i += 1) await land(w, ['--intraday', '--outcome', 'captured'], { landingConfig: () => ({ config: null, problem: 'fetch_failed' }) });
+  assert.deepEqual(w.notified(), [t('intraday.notify_kept', { branches: 'bot/x (fetch_failed)' })]);
+});
+
+// Ruling R39: nothing else watches the routine's health.
+const hoursAgo = (h) => new Date(Date.now() - h * 3600000).toISOString();
+const previousRun = (w, fields) => writeFileSync(stateFile(w, STATE_FILES.LAST_RUN_INTRADAY), JSON.stringify({ at: hoursAgo(1), outcome: 'failed', reason: null, landed: [], queued: [], needsPerson: [], ...fields }));
+
+test('R39: a run that is not good, more than six hours after the last good one, is said once per lastGoodAt', async () => {
+  const w = setup();
+  const good = hoursAgo(7);
+  previousRun(w, { lastGoodAt: good });
+  for (let i = 0; i < 2; i += 1) await land(w, ['--intraday', '--outcome', 'failed']);
+  assert.deepEqual(w.notified(), [t('intraday.notify_silent', { since: shownInstant(good), outcome: 'failed' })]);
+  await land(w, ['--intraday', '--outcome', 'nothing_new']);
+  assert.equal(w.notified().length, 1, 'a good run says nothing');
+  // Hours later the routine falls silent again: a new lastGoodAt, said once more.
+  const later = hoursAgo(8);
+  previousRun(w, { ...readIntradayRun(w.env.BRAIN_KIT_STATE_DIR), lastGoodAt: later });
+  await land(w, ['--intraday', '--outcome', 'failed']);
+  assert.deepEqual(w.notified().slice(1), [t('intraday.notify_silent', { since: shownInstant(later), outcome: 'failed' })]);
+});
+
+test('R39: within six hours of the last good run nothing is said; with no good run ever, the first record counts', async () => {
+  const w = setup();
+  previousRun(w, { lastGoodAt: hoursAgo(5) });
+  await land(w, ['--intraday', '--outcome', 'failed']);
+  assert.deepEqual(w.notified(), []);
+  const never = setup();
+  const first = hoursAgo(7);
+  previousRun(never, { lastGoodAt: null, firstAt: first });
+  await land(never, ['--intraday', '--outcome', 'failed']);
+  assert.deepEqual(never.notified(), [t('intraday.notify_silent', { since: shownInstant(first), outcome: 'failed' })]);
+  assert.equal(readIntradayRun(never.env.BRAIN_KIT_STATE_DIR).firstAt, first, 'the first record\'s time is carried');
 });

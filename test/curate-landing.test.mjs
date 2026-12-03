@@ -15,7 +15,8 @@ import { join } from 'node:path';
 import { runCurate } from '../src/commands/curate.mjs';
 import { acquireLock } from '../src/guards/lock.mjs';
 import { LEASE_TTL_MS, leasePath, readLease, removeLease, writeLease } from '../src/intraday/lease.mjs';
-import { queuePath, readLanded, readQueue } from '../src/landing/queue.mjs';
+import { enqueue, queuePath, readLanded, readQueue } from '../src/landing/queue.mjs';
+import { runLand } from '../src/commands/land.mjs';
 import { createTranslator } from '../src/lang.mjs';
 import { EXIT } from '../src/exit-codes.mjs';
 import { green } from './helpers/fake-gh-land.mjs';
@@ -451,4 +452,53 @@ test('a git failure reading the closing landing\'s rules leaves the finished rou
   assert.match(w.logText(), /land_skipped.*landing_failed/);
   assert.deepEqual(w.watermark(), { transcripts: last.window.days.at(-1) }, 'the mark still moves');
   assert.equal(queued(w).entries.length, 1, 'the next run lands it');
+});
+
+// Ruling R42: one notice rule for the queue in both routines, recorded once in the git common dir.
+
+const landIntraday = (w) => runLand(['--vault', w.vault, '--intraday', '--outcome', 'captured'], { stdout: { write: () => {} }, stderr: { write: () => {} } }, t, { env: w.env, cwd: w.vault });
+
+test('a red pull request the daily round said is not said again by the meeting routine', async () => {
+  const w = makeCurateWorld({ autoMerge: true });
+  const commit = w.queuePr('bot/red');
+  w.landSpec({ 'bot/red': { views: [red(commit)], merge: MERGE } });
+  assert.equal((await curateInProcess(w)).status, EXIT.TEMPFAIL);
+  assert.equal(w.notifications().length, 1);
+  assert.equal(await landIntraday(w), EXIT.DEGRADED);
+  assert.equal(w.notifications().length, 1, 'the routine met the same condition: said already');
+});
+
+test('a red pull request the meeting routine said is not said again by the daily round', async () => {
+  const w = makeCurateWorld({ autoMerge: true });
+  const commit = w.queuePr('bot/red');
+  w.landSpec({ 'bot/red': { views: [red(commit)], merge: MERGE } });
+  assert.equal(await landIntraday(w), EXIT.DEGRADED);
+  assert.deepEqual(w.notifications().map((call) => call.at(-1)), [t('intraday.notify_kept', { branches: 'bot/red (checks_failed)' })]);
+  const r = await curateInProcess(w);
+  assert.equal(r.status, EXIT.TEMPFAIL, r.stderr);
+  assert.equal(w.lastRun().reasonCode, 'landing_pending');
+  assert.equal(w.notifications().length, 1, 'the round met the same condition: said already');
+});
+
+test('a wait is said once its pull request has waited more than two hours, and once only', async () => {
+  const w = makeCurateWorld({ autoMerge: true });
+  const commit = w.queuePr('bot/slow');
+  // Queued three hours ago.
+  assert.equal(enqueue(w.vault, { branch: 'bot/slow', commit, at: new Date(Date.now() - 3 * 3600000).toISOString(), opened: true }, { env: w.env }).ok, true);
+  w.landSpec({ 'bot/slow': { views: [slow(commit)], merge: MERGE } });
+  for (let i = 0; i < 2; i += 1) assert.equal((await curateInProcess(w, NO_WAIT)).status, EXIT.TEMPFAIL);
+  assert.match(w.lastRun().reason, /bot\/slow \(checks_pending\)/);
+  assert.deepEqual(w.notifications().map((call) => call.at(-1)), [w.lastRun().reason]);
+});
+
+test('a default branch the round cannot fetch holds the queue as a wait: unsaid at first', async () => {
+  const w = makeCurateWorld({ autoMerge: true });
+  w.queuePr('bot/queued');
+  git(w.vault, ['config', 'remote.origin.url', join(w.base, 'nowhere.git')]);
+  const r = await curateInProcess(w);
+  assert.equal(r.status, EXIT.TEMPFAIL, r.stderr);
+  assert.equal(w.lastRun().reasonCode, 'landing_pending');
+  assert.match(w.lastRun().reason, /bot\/queued \(fetch_failed\)/);
+  assert.deepEqual(w.lastRun().landing.start.kept, [{ branch: 'bot/queued', reason: 'fetch_failed' }]);
+  assert.deepEqual(w.notifications(), [], 'a fetch that failed waits, as in the meeting routine');
 });

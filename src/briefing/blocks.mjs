@@ -40,7 +40,7 @@ import { isAbsolute, join, posix, relative, sep } from 'node:path';
 import { KIT_ROOT } from '../version.mjs';
 import { REFERENCE_LANG, SUPPORTED_LANGS } from '../lang.mjs';
 import { inNeverRead } from './pending.mjs';
-import { humanDay } from './facts.mjs';
+import { humanDay, humanInstant } from './facts.mjs';
 import {
   itemLines, problemLine, renderGit, renderLastRun, renderLock, renderPullRequests, renderStale,
 } from '../commands/preflight.mjs';
@@ -466,16 +466,18 @@ export function strategyDoc(config, root) {
   return { found: false, reason: 'no_match', index: checked.path, contains };
 }
 
-function landedBlock(landed, { t }) {
-  if (landed.problem !== null) return [t('briefing.landed_problem', { problem: landed.problem }), ...landedLines(landed, t)];
-  return landedLines(landed, t);
+function landedBlock(landed, { t, tz }) {
+  if (landed.problem !== null) return [t('briefing.landed_problem', { problem: landed.problem }), ...landedLines(landed, t, tz)];
+  return landedLines(landed, t, tz);
 }
 
-function landedLines(landed, t) {
+function landedLines(landed, t, tz) {
   const merged = landed.records.length > 0
     ? landed.records.map((r) => t('briefing.landed_item', { number: r.number, title: r.title, url: r.url }))
     : [t('briefing.landed_none')];
-  return [...merged, ...landed.pending.map((branch) => t('briefing.landed_pending', { branch }))];
+  // Ruling R39: a meeting routine that has read nothing for a day is said here, where the owner reads what landed.
+  const silent = landed.silent ? [t('briefing.landed_silent', { since: humanInstant(landed.silent.since, tz) ?? landed.silent.since, outcome: landed.silent.outcome ?? '-' })] : [];
+  return [...merged, ...landed.pending.map((branch) => t('briefing.landed_pending', { branch })), ...silent];
 }
 
 function blindSpotsBlock(readList, log, { t }) {
@@ -591,7 +593,7 @@ export function renderBlocks({ blocks, problems, facts, config, root, t, kit, lo
       case 'upcoming':
       case 'undated': lines = pendingBlock(block.id, facts, { t, split, firstPending, firstTitle, mark }); break;
       case 'open_prs': lines = renderPullRequests(facts, t); break;
-      case 'landed': lines = landedBlock(facts.landed, { t }); break;
+      case 'landed': lines = landedBlock(facts.landed, { t, tz: config.vault?.timezone }); break;
       case 'stale': lines = renderStale(facts, t, { mark }); break;
       case 'questions': lines = questionsBlock(facts, { t, kit, selection: selection ?? selectQuestions(facts.questions, maxQuestions), maxQuestions }); break;
       case 'blind_spots': lines = blindSpotsBlock(readList, log, { t }); break;
