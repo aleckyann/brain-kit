@@ -10,7 +10,7 @@
 // round's steps.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { runCurate } from '../src/commands/curate.mjs';
 import { createTranslator } from '../src/lang.mjs';
@@ -172,8 +172,13 @@ test('leftovers are reported in last-run and gone at the next round', async () =
   w.scenario({ actions: [{ write: { path: 'notes/unproposed.md', content: note('Unproposed') } }] });
   const first = await round(w);
   assert.equal(first.status, EXIT.FAILURE, first.stderr);
-  assert.equal(w.lastRun().reasonCode, 'leftovers');
-  assert.deepEqual(w.lastRun().leftovers, ['notes/unproposed.md']);
+  const last = w.lastRun();
+  assert.equal(last.reasonCode, 'leftovers');
+  assert.deepEqual(last.leftovers, ['notes/unproposed.md']);
+  assert.equal(last.worktree, w.work, 'last-run says where the paths are');
+  assert.equal(last.reason, t('curate.leftovers_worktree', { paths: 'notes/unproposed.md', worktree: w.work }));
+  assert.ok(last.reason.includes(w.work), last.reason);
+  assert.match(last.reason, /the next round, which discards them and reads the day again; the watermark did not move/);
   assert.equal(existsSync(join(w.work, 'notes', 'unproposed.md')), true, 'left where the model wrote it');
   assert.equal(existsSync(join(w.vault, 'notes', 'unproposed.md')), false);
   assert.equal(w.watermark(), null);
@@ -184,6 +189,55 @@ test('leftovers are reported in last-run and gone at the next round', async () =
   assert.equal(existsSync(join(w.work, 'notes', 'unproposed.md')), false, 'discarded with the worktree\'s reset');
   assert.deepEqual(w.lastRun().leftovers, []);
   assert.deepEqual(w.watermark(), { transcripts: utcDay(-1) });
+});
+
+test('a proposal edited after the push is reported in the worktree, where the next round discards it', async () => {
+  const w = worktreeWorld();
+  w.scenario({
+    actions: [
+      { write: { path: 'notes/a.md', content: note('A') } },
+      { write: { path: 'notes/b.md', content: note('B') } },
+      w.proposeAction('notes/a.md', 'notes/b.md'),
+      { write: { path: 'notes/b.md', content: note('B edited after the push') } },
+    ],
+  });
+  const r = await round(w);
+  assert.equal(r.status, EXIT.FAILURE, r.stderr);
+  assert.ok(r.stderr.includes(t('curate.cleanup_changed_worktree', { paths: 'notes/b.md', worktree: w.work })), r.stderr);
+  const last = w.lastRun();
+  assert.deepEqual(last.leftovers, ['notes/b.md']);
+  assert.equal(last.reason, t('curate.leftovers_worktree', { paths: 'notes/b.md', worktree: w.work }));
+});
+
+test('a round record that cannot be read is left in the worktree\'s git dir, and the reason says where and what the next round does', async () => {
+  const w = worktreeWorld();
+  // A worktree's `.git` is a file: the record's place is the git dir git names.
+  const write = "const dir = require('node:child_process').execFileSync('git', ['rev-parse', '--absolute-git-dir'], { encoding: 'utf8' }).trim(); require('node:fs').writeFileSync(dir + '/brain-kit-round-' + process.env.BRAIN_KIT_ROUND_TOKEN + '.json', 'garbage')";
+  w.scenario({ actions: [{ write: { path: 'notes/x.md', content: note('X') } }, { run: [process.execPath, '-e', write] }] });
+  const r = await round(w);
+  assert.equal(r.status, EXIT.FAILURE, r.stderr);
+  const last = w.lastRun();
+  assert.equal(last.reasonCode, 'record_invalid');
+  const dir = git(w.work, ['rev-parse', '--absolute-git-dir']).trim();
+  assert.equal(last.reason, t('curate.record_invalid_worktree', { file: 'brain-kit-round-<token>.json', dir, worktree: w.work }));
+  assert.equal(worktreeRecords(w).filter((name) => name.endsWith('.json')).length, 1, 'the record is left');
+  assert.equal(existsSync(join(w.work, 'notes', 'x.md')), true);
+  assert.equal(w.watermark(), null);
+});
+
+test('the vault\'s own index.lock is no concern of a worktree round: left where it is, and no repair is recorded', async () => {
+  const w = worktreeWorld();
+  // The lock step 4b moves in a round that works in the vault (test/incidents/2026-10-06-orphan-index-lock.test.mjs).
+  const lock = join(w.vault, '.git', 'index.lock');
+  writeFileSync(lock, '');
+  const then = new Date(Date.now() - 20 * 60 * 1000);
+  utimesSync(lock, then, then);
+  const r = await round(w);
+  assert.equal(r.status, EXIT.OK, r.stderr);
+  assert.deepEqual(r.steps, ROUND_STEPS, 'the step list stays the plan\'s');
+  assert.deepEqual(readdirSync(join(w.vault, '.git')).filter((n) => n.startsWith('index.lock')), ['index.lock'], 'neither moved nor renamed');
+  assert.deepEqual(w.lastRun().repairs, []);
+  assert.doesNotMatch(w.logText(), /index_lock/);
 });
 
 test('the transcripts source still resolves the vault\'s own project', async () => {

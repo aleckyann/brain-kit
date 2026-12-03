@@ -23,7 +23,8 @@
 //       10 minutes old, no operation half done, a clean tree) is moved aside,
 //       never deleted, and the move is recorded in the round's `repairs`;
 //       any other lock stays, and this step never ends the round
-//       (incident 06/10/2026)
+//       (incident 06/10/2026). Not with curate.worktree (step 5): that round
+//       never uses the vault's index, so a person's checkout is left alone
 //   4c. with git.auto_merge in the working tree's configuration, land the
 //       queue (src/landing/land.mjs); anything still queued, or a queue that
 //       cannot be read: exit 75 (landing_pending), before any model, notified
@@ -1170,6 +1171,9 @@ export async function runCurate(argv, io, t, deps = {}) {
     repairs: [],
     // Each landing pass (steps 4c and 15b), null when it did not run.
     landing: { start: null, end: null },
+    // The kit worktree the round worked in (step 5); left out of last-run
+    // when it worked in the vault.
+    worktree: undefined,
   };
   // The notifications this round owes besides the one for a non-zero exit:
   // one per best-effort connector source whose state changed.
@@ -1339,22 +1343,30 @@ export async function runCurate(argv, io, t, deps = {}) {
     }
     if (interrupted) return fail(EXIT.FAILURE, 'interrupted', t('curate.interrupted', { signal: interrupted }));
 
+    // Where the round works (step 5), known before step 4b, which must leave
+    // a person's checkout alone when the round does not work there.
+    const inWorktree = worksInWorktree(root);
+
     // 4b. A lock git left behind, moved aside before sync meets it. A step
     // that cannot tell is not a reason to end the round: sync fails, or not,
-    // with git's own words.
+    // with git's own words. Not in a worktree round: it never uses the
+    // vault's index, and its own worktree is re-created by step 5 when a
+    // lock there stops the reset (src/worktree.mjs).
     onStep('index_lock');
-    let lockMove;
-    try {
-      lockMove = moveOrphanIndexLock(root, { env, now });
-    } catch (error) {
-      lockMove = { moved: false, to: null, ageMinutes: null, skipped: 'git_failed', error: error instanceof Error ? error.message : String(error) };
-    }
-    if (lockMove.moved) {
-      run.repairs.push({ kind: 'index_lock_moved', to: lockMove.to, ageMinutes: lockMove.ageMinutes });
-      log('index_lock_moved', lockMove);
-      io.stdout.write(`${t('curate.index_lock_moved', { to: lockMove.to, minutes: lockMove.ageMinutes })}\n`);
-    } else if (lockMove.skipped !== 'absent') {
-      log('index_lock_kept', lockMove);
+    if (!inWorktree) {
+      let lockMove;
+      try {
+        lockMove = moveOrphanIndexLock(root, { env, now });
+      } catch (error) {
+        lockMove = { moved: false, to: null, ageMinutes: null, skipped: 'git_failed', error: error instanceof Error ? error.message : String(error) };
+      }
+      if (lockMove.moved) {
+        run.repairs.push({ kind: 'index_lock_moved', to: lockMove.to, ageMinutes: lockMove.ageMinutes });
+        log('index_lock_moved', lockMove);
+        io.stdout.write(`${t('curate.index_lock_moved', { to: lockMove.to, minutes: lockMove.ageMinutes })}\n`);
+      } else if (lockMove.skipped !== 'absent') {
+        log('index_lock_kept', lockMove);
+      }
     }
 
     // 4c. The landing queue (spec part C), before sync, so the round syncs
@@ -1392,7 +1404,6 @@ export async function runCurate(argv, io, t, deps = {}) {
     // discarded; the vault's working tree is never synced, checked or
     // written, so a person's edit there neither postpones a round nor ends
     // up in one.
-    const inWorktree = worksInWorktree(root);
     if (inWorktree) {
       onStep('worktree');
       const prepared = prepareKitWorktree(root, 'curate', { env });
@@ -1406,6 +1417,9 @@ export async function runCurate(argv, io, t, deps = {}) {
       // top level stops at step 6 (config_invalid); propose refuses such a
       // vault anyway (propose.not_toplevel). Join the prefix if one ever must.
       work = prepared.path;
+      // Every path the round reports from here on (proposed, leftovers) is
+      // relative to it.
+      run.worktree = work;
       // The model's propose writes the round record in the git dir of the
       // working tree it runs in.
       recordFile = roundRecordPath(work, lock.token, env);
@@ -2092,7 +2106,11 @@ export async function runCurate(argv, io, t, deps = {}) {
       const cleaned = cleanupProposals(work, proposals, env);
       log('cleanup', cleaned);
       if (cleaned.restored.length > 0) io.stdout.write(`${t('curate.cleanup_restored', { paths: cleaned.restored.join(', ') })}\n`);
-      if (cleaned.changed.length > 0) io.stderr.write(`${t('curate.cleanup_changed', { paths: cleaned.changed.join(', ') })}\n`);
+      if (cleaned.changed.length > 0) {
+        const paths = cleaned.changed.join(', ');
+        // In the kit's worktree nothing is kept for a person: the next round's reset discards it.
+        io.stderr.write(`${inWorktree ? t('curate.cleanup_changed_worktree', { paths, worktree: work }) : t('curate.cleanup_changed', { paths })}\n`);
+      }
     }
     run.leftovers = dirtyPaths(work, { env });
 
@@ -2182,9 +2200,12 @@ export async function runCurate(argv, io, t, deps = {}) {
       if (deniedRaw > 0) reason = `${reason} ${t('curate.hint_old_overlay', { count: deniedRaw, command: 'brain-kit prompt --check' })}`;
       exit = fail(EXIT.SOURCE_UNREAD, 'source_unread', reason);
     } else if (recordBroken) {
-      exit = fail(EXIT.FAILURE, 'record_invalid', t('curate.record_invalid', { file: 'brain-kit-round-<token>.json', dir: recordDirOf(recordFile) }));
+      const file = 'brain-kit-round-<token>.json';
+      const dir = recordDirOf(recordFile);
+      exit = fail(EXIT.FAILURE, 'record_invalid', inWorktree ? t('curate.record_invalid_worktree', { file, dir, worktree: work }) : t('curate.record_invalid', { file, dir }));
     } else if (run.leftovers.length > 0) {
-      exit = fail(EXIT.FAILURE, 'leftovers', t('curate.leftovers', { paths: run.leftovers.join(', ') }));
+      const paths = run.leftovers.join(', ');
+      exit = fail(EXIT.FAILURE, 'leftovers', inWorktree ? t('curate.leftovers_worktree', { paths, worktree: work }) : t('curate.leftovers', { paths }));
     } else if (proposals.some((p) => !p.opened)) {
       // What to run, in the reason itself: propose's own message went to
       // the model's tool result, which nobody reads (final review I1).
