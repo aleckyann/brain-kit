@@ -412,7 +412,7 @@ test('a lock refusal that is not "held" is lock_unusable with its own exit, neve
   assert.deepEqual(traces(w), NONE);
 });
 
-test('a dirty tree postpones the round with 75, naming the file, before sync moves anything', () => {
+test('a dirty tree postpones the round with 75, naming the file, before anything is fetched', () => {
   const w = makeCurateWorld();
   writeFileSync(join(w.vault, 'draft.md'), 'draft\n');
   const r = w.curate();
@@ -428,9 +428,7 @@ test('a dirty tree postpones the round with 75, naming the file, before sync mov
     assert.match(text, /git stash -u/);
     assert.doesNotMatch(text, /Commit, propose or discard|Commit, move or remove/);
   }
-  // The landing step fetches the default branch's tip for its rules before sync
-  // (ruling R20), so FETCH_HEAD no longer tells; sync itself stopped at its dirty check.
-  assert.equal(traces(w).snapshot, false);
+  assert.equal(traces(w).fetched, false);
   assert.equal(traces(w).model, false);
 });
 

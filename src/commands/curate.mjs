@@ -971,6 +971,13 @@ function heldOf(root, env, why = new Map(), fallback = 'not_landed') {
   return queue.entries.map((e) => `${e.branch} (${why.get(e.branch) ?? fallback})`).sort();
 }
 
+// Whether a landing has anything to look at: an entry, or a queue that
+// cannot be read. Nothing there: no rules are read and nothing is fetched
+// (ruling R20b).
+function holdsAnything(queue) {
+  return queue.state === 'invalid' || queue.state === 'unreadable' || queue.entries.length > 0;
+}
+
 // One pass of the landing step (spec part C), never thrown: what last-run
 // keeps of it, and what the queue still holds afterwards. `rules` is
 // landingConfig's answer (ruling R20): without a configuration nothing
@@ -1330,12 +1337,14 @@ export async function runCurate(argv, io, t, deps = {}) {
     // Whatever is still queued after a landing stops the round before its
     // model: a record waiting to land is never captured twice. --check lands
     // nothing and asks gh nothing (ruling R18): it says what the queue holds.
+    // An empty queue ends the step there: no rules are read and nothing is
+    // fetched (ruling R20b), so a vault that never queued behaves as before.
     onStep('landing');
-    const rules = landingConfig(root, { env });
-    const lands = rules.problem !== null || rules.config.git?.auto_merge === true;
-    if (rules.config?.git?.auto_merge !== true) log('landing_skipped', { problem: rules.problem ?? 'auto_merge_off' });
+    const queue = readQueue(root, env);
+    const rules = holdsAnything(queue) ? landingConfig(root, { env }) : null;
+    const lands = rules !== null && (rules.problem !== null || rules.config.git?.auto_merge === true);
+    if (rules !== null && rules.config?.git?.auto_merge !== true) log('landing_skipped', { problem: rules.problem ?? 'auto_merge_off' });
     if (lands && parsed.check) {
-      const queue = readQueue(root, env);
       const branches = queue.entries.map((e) => e.branch);
       io.stdout.write(`${t('curate.check_queue', { state: queue.state, count: branches.length, branches: branches.length > 0 ? branches : '-' })}\n`);
     } else if (lands) {
@@ -2036,12 +2045,15 @@ export async function runCurate(argv, io, t, deps = {}) {
     // never after a signal (ruling R21: the round ends, the next run lands it).
     // What stays queued for a reason a person must act on is a notice, once
     // per change (ruling R19); a wait is retried by the next run unsaid. It
-    // never changes the exit (the next round's step 4c stops on it).
+    // never changes the exit (the next round's step 4c stops on it). An empty
+    // queue fetches nothing here either (ruling R20b).
     onStep('land');
-    const closing = interrupted ? null : landingConfig(root, { env });
-    if (closing?.config?.git?.auto_merge !== true) {
-      log('land_skipped', { problem: interrupted ? 'interrupted' : closing.problem ?? 'auto_merge_off' });
-    } else {
+    const closing = interrupted || !holdsAnything(readQueue(root, env)) ? null : landingConfig(root, { env });
+    if (interrupted) {
+      log('land_skipped', { problem: 'interrupted' });
+    } else if (closing !== null && closing.config?.git?.auto_merge !== true) {
+      log('land_skipped', { problem: closing.problem ?? 'auto_merge_off' });
+    } else if (closing !== null) {
       const { summary } = await landingPass(root, closing, env, landingOptions, log);
       run.landing.end = summary;
       log('land', summary);

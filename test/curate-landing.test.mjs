@@ -82,7 +82,8 @@ test('a queued green pull request is merged before sync and the round syncs onto
   assert.equal(existsSync(join(w.vault, 'notes/landed.md')), true, 'the round synced onto the merge, through the insteadOf rule');
   assert.equal(git(w.vault, ['rev-parse', 'HEAD']).trim(), commit);
   assert.equal(queued(w).entries.length, 0);
-  assert.deepEqual(w.lastRun().landing, { start: { landed: [7], kept: [], dropped: [], problem: null }, end: { landed: [], kept: [], dropped: [], problem: null } });
+  // Nothing queued after the model: no closing pass, nothing fetched (ruling R20b).
+  assert.deepEqual(w.lastRun().landing, { start: { landed: [7], kept: [], dropped: [], problem: null }, end: null });
   assert.equal(readLanded(w.vault, { env: w.env }).records[0].branch, 'bot/queued');
   assert.ok(modelRan(w));
 });
@@ -307,6 +308,24 @@ test('an unreadable queue stops the round with landing_pending', async () => {
 });
 
 // Ruling R20: the landing rules come from the default branch's fetched tip, never from the checkout.
+// Ruling R20b: fetched only when the queue holds something.
+
+test('the landing step fetches the tip for its rules only when the queue holds something', async () => {
+  let fetchedBeforeSync = null;
+  const probe = (w) => (step) => { if (step === 'sync') fetchedBeforeSync = existsSync(join(w.vault, '.git', 'FETCH_HEAD')); };
+  const empty = makeCurateWorld({ autoMerge: true });
+  let r = await curateInProcess(empty, { onStep: probe(empty) });
+  assert.equal(r.status, EXIT.OK, r.stderr);
+  assert.equal(fetchedBeforeSync, false, 'nothing queued: nothing fetched before sync');
+  assert.doesNotMatch(empty.logText(), /landing_skipped|land_skipped/);
+  const full = makeCurateWorld({ autoMerge: true });
+  const commit = full.queuePr('bot/queued');
+  full.landSpec({ 'bot/queued': { views: [green(commit), merged(commit)], merge: MERGE } });
+  r = await curateInProcess(full, { onStep: probe(full) });
+  assert.equal(r.status, EXIT.OK, r.stderr);
+  assert.equal(fetchedBeforeSync, true, 'a queued pull request: the landing step fetched the tip');
+  assert.deepEqual(full.lastRun().landing.start.landed, [7]);
+});
 
 test('auto-merge turned on at the tip lands the queue though the checkout still has it off', async () => {
   const w = makeCurateWorld({ autoMerge: true, config: (c) => { c.git.auto_merge = false; } });
