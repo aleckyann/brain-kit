@@ -361,6 +361,36 @@ on the wrong thing"). The defaults in the configuration are the CLI's names. The
 arrive deferred: the model loads them through ToolSearch before its first call, which is
 why ToolSearch is in every round's pinned set.
 
+## Claude Meetings: read only by the desktop application's task
+
+Claude Meetings is a connector the round does not read, and cannot. The Claude Code CLI's
+sign-in lacks the `user:projects:read` permission: the tools are listed in a CLI session,
+but `list_meetings` answers `is_error` saying the sign-in cannot read meetings and that
+Claude.ai or Claude Desktop must be used (probe of 02/12/2026, incident in
+[incidents.md](incidents.md#02122026-the-clis-sign-in-cannot-read-claude-meetings-so-the-meeting-routine-is-an-application-task)).
+No `sources` entry of the configuration reads it, in a round or in `curate --check`.
+
+Only a session of the Claude desktop application reads Claude Meetings, so the kit reads
+it from a scheduled task of the application, the meeting routine, every 15 minutes by
+default: it is set up with `intraday.*` and `schedule install --job intraday`, and
+described in [scheduling.md](scheduling.md#the-meeting-routine). In the application the
+tools carry an identifier of its own as prefix, so the routine's instructions name them
+by their ending (`list_meetings`, `get_meeting`, `get_meeting_action_items`,
+`get_meeting_transcript`), and never `follow_meeting_transcript`. A session without them
+ends with the outcome `connector_missing`, which `doctor --only intraday` shows.
+
+Meetings of the days before `intraday.start_day` are not read; the Gemini meeting notes
+above keep bringing those in. Each capture of the routine carries a marker line,
+`claude-meetings:<project_uuid>@<last_meeting_at>` and, when there is one, the calendar
+event's `evento:<id>`; the routine searches the log for both before writing, so a meeting is
+never captured twice. The daily round uses the same `evento:<id>` in both directions: the
+meeting-notes block of its prompt (`sources.meeting_notes.marker`, which reaches any curate
+prompt or overlay through `{{parameters}}`) tells it to write `evento:<id>` on the first line
+of every distillation of a note tied to a calendar event it lists, and to search the log's
+raw text for `evento:<id>` before distilling one. Whichever reads the meeting first, the
+other records only what that capture lacks, under its own marker, or one line saying it adds
+nothing.
+
 ## Privacy
 
 The policy is written for any profession and any life:

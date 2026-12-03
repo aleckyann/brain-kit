@@ -93,7 +93,7 @@ import {
 
 const ROOT_INDEX = 'index.md';
 const RESERVED = Object.freeze(['index.md', 'log.md']);
-const GH_FILE_LIMIT = 100;
+export const GH_FILE_LIMIT = 100;
 // A gh that hangs (no network, a prompt nobody answers) is given up on.
 const GH_TIMEOUT_MS = 120000;
 const TMP_MARK = '.brain-kit-tmp-';
@@ -507,7 +507,7 @@ function isAncestor(root, a, b, env) {
 
 // remote.<name>.url as written in the configuration (before any insteadOf
 // rewriting), or null.
-function remoteUrl(root, remote, env) {
+export function remoteUrl(root, remote, env) {
   const result = runGit(root, ['config', '--get', `remote.${remote}.url`], { env });
   const url = result.stdout.replace(/\n$/, '');
   return result.status === 0 && url !== '' ? url : null;
@@ -522,7 +522,7 @@ const URL_FORMS = [
   new RegExp(`^(?:https?|ssh|git)://(?:[^@/]+@)?([A-Za-z0-9][A-Za-z0-9.-]*)(?::\\d+)?/(${REPO_PART})/(${REPO_PART})(?:\\.git)?/?$`),
   new RegExp(`^(?:[^@/:]+@)?([A-Za-z0-9][A-Za-z0-9.-]*):(${REPO_PART})/(${REPO_PART})(?:\\.git)?/?$`),
 ];
-function githubRepoOf(url) {
+export function githubRepoOf(url) {
   if (typeof url !== 'string') return null;
   for (const form of URL_FORMS) {
     const match = form.exec(url);

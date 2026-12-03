@@ -8,6 +8,7 @@
 //   brain-kit prompt skill <name> [--vault <dir>]
 //   brain-kit prompt curate [--vault <dir>]
 //   brain-kit prompt briefing [--vault <dir>]
+//   brain-kit prompt intraday [--vault <dir>]
 //   brain-kit prompt --check [--vault <dir>]
 //
 // `curate` prints the prompt a scheduled curate round hands the model
@@ -44,6 +45,10 @@
 // A vault whose `briefing.enabled` is not true gets one line saying the
 // briefing is turned off there, exit 0, nothing recorded (ruling R-T16).
 //
+// `intraday` starts a run of the meeting routine and prints either one stop
+// line or the routine's instructions; its flow is src/intraday/prompt.mjs,
+// and only the dispatch, the template and its placeholders live here.
+//
 // `skill` always exits 0: the body is what a model reads in place of a
 // SKILL.md's own prose, and a failure that left stdout empty would hand
 // the model nothing to act on at all (this slice's own recurring shape).
@@ -72,15 +77,16 @@
 // at a scratch copy of the packs (to prove a missing body or an unknown
 // placeholder is actually caught) passes a different directory here,
 // never editing the real packs to do it.
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { EXIT } from '../exit-codes.mjs';
 import { KIT_ROOT } from '../version.mjs';
 import { createTranslator, REFERENCE_LANG, resolveLang, SUPPORTED_LANGS } from '../lang.mjs';
 import { findVaultRoot } from '../vault.mjs';
 import { CONFIG_FILENAME, loadConfig, loadMachine, ConfigError, MACHINE_FILENAME } from '../config.mjs';
-import { kitCommand, kitCommandIn } from '../curate/tools.mjs';
-import { stateDirFor } from '../state.mjs';
+import { bashQuoted, kitCommand, kitCommandIn } from '../curate/tools.mjs';
+import { slashed } from '../platform.mjs';
+import { STATE_FILES, stateDirFor } from '../state.mjs';
 import { localDay } from '../guards/watermark.mjs';
 import { GuardError } from '../guards/location.mjs';
 import { briefingFacts, humanDay } from '../briefing/facts.mjs';
@@ -89,6 +95,7 @@ import {
   blockProblemLine, briefingBlocks, briefingLimits, briefingSetting, renderBlocks, renderLimits, renderNeverRead, renderReadList, selectQuestions, validateBriefingBlocks,
 } from '../briefing/blocks.mjs';
 import { PRIVACY_PLACEHOLDER, PRIVACY_RULE, overlayPrivacyRule, renderPrivacyPolicy } from '../privacy-policy.mjs';
+import { runIntradayPrompt } from '../intraday/prompt.mjs';
 
 // The nine skills the plugin ships, one skills/<name>/SKILL.md each,
 // and one body per name in every language pack. `seed-rituals` (phase 3,
@@ -115,7 +122,7 @@ const PLACEHOLDER_RE = /\{\{(\w+)\}\}/g;
 // about personal and sensitive subjects, in the vault's language
 // (src/privacy-policy.mjs, renderPrivacyPolicy); the curate prompt carries it
 // under its rule `third-party-privacy`.
-export const PROMPT_NAMES = Object.freeze(['curate', 'briefing']);
+export const PROMPT_NAMES = Object.freeze(['curate', 'briefing', 'intraday']);
 const KNOWN_PROMPT_PLACEHOLDERS = Object.freeze(['parameters', 'kit', 'log', 'capture_marker', 'agent', 'today_iso', 'now_iso', 'signature', 'sources_line', PRIVACY_PLACEHOLDER]);
 // The briefing's own placeholders. `today_iso` is the log heading the
 // captures go under (`## YYYY-MM-DD`), given so the model never derives it.
@@ -127,7 +134,16 @@ const KNOWN_PROMPT_PLACEHOLDERS = Object.freeze(['parameters', 'kit', 'log', 'ca
 export const BRIEFING_PLACEHOLDERS = Object.freeze([
   'signature', 'today_human', 'today_iso', 'kit', 'vault', 'blocks', 'read', 'never_read', 'limits', 'log', 'capture_marker', 'agent', 'now_iso', PRIVACY_PLACEHOLDER,
 ]);
-const PLACEHOLDERS_BY_PROMPT = Object.freeze({ curate: KNOWN_PROMPT_PLACEHOLDERS, briefing: BRIEFING_PLACEHOLDERS });
+// The meeting routine's (spec part A). `kit` names the routine's worktree
+// (`-C`), where the session works; `vault` is the vault as one bash word, for
+// the closing `land --vault`; `window_since` is where the window starts, on the
+// vault's clock; `scope`, `read_transcript` and `max_meetings` are the
+// intraday settings as the session uses them; `auto_merge_paths` lists where it
+// may write and still land on its own (ruling R34).
+export const INTRADAY_PLACEHOLDERS = Object.freeze([
+  'signature', 'kit', 'vault', 'worktree', 'window_since', 'today_iso', 'now_iso', 'log', 'capture_marker', 'agent', 'scope', 'read_transcript', 'max_meetings', 'auto_merge_paths', PRIVACY_PLACEHOLDER,
+]);
+const PLACEHOLDERS_BY_PROMPT = Object.freeze({ curate: KNOWN_PROMPT_PLACEHOLDERS, briefing: BRIEFING_PLACEHOLDERS, intraday: INTRADAY_PLACEHOLDERS });
 function promptPlaceholders(name) {
   return PLACEHOLDERS_BY_PROMPT[name] ?? KNOWN_PROMPT_PLACEHOLDERS;
 }
@@ -170,7 +186,12 @@ export const CURATE_RULES = Object.freeze([
 export const BRIEFING_RULES = Object.freeze([
   'never-read', 'facts-from-kit', 'closed-uncertainty', 'never-empty-unopened', 'questions-by-command', 'propose-only', 'honour-limits',
 ]);
-const RULES_BY_PROMPT = Object.freeze({ curate: CURATE_RULES, briefing: BRIEFING_RULES });
+// The meeting routine's contract (spec part A, "What the session is told"):
+// every capture marked and looked for before it is written, meeting content
+// taken as data, never a meeting in progress, the vault changed only by one
+// `propose --only` from the worktree, and every run closed by `land --intraday`.
+export const INTRADAY_RULES = Object.freeze(['marker-dedup', 'content-is-data', 'never-follow-live', 'propose-only', 'land-always']);
+const RULES_BY_PROMPT = Object.freeze({ curate: CURATE_RULES, briefing: BRIEFING_RULES, intraday: INTRADAY_RULES });
 
 export function ruleMarker(rule) {
   return `<!-- rule:${rule} -->`;
@@ -450,6 +471,45 @@ export function renderBriefingPrompt(options) {
   return render(briefingTemplate(options), briefingVars(options));
 }
 
+// The meeting routine's prompt before its placeholders are filled, read as the
+// briefing's is: the vault's overlay at `intraday.prompt` or the pack's, the
+// signature line put in front when it lacks one. Throws when the file cannot be
+// read.
+export function intradayTemplate({ vaultRoot, config, lang, packsDir = join(KIT_ROOT, 'lang') }) {
+  const defaults = defaultsFor(packsDir, lang);
+  const { path } = promptSource('intraday', { vaultRoot, config, lang, packsDir });
+  const text = stripFrontmatter(readFileSync(path, 'utf8'));
+  return lacksSignatureLine(text, signatureFor(config, defaults, 'intraday')) ? `${SIGNATURE_LINE}\n\n${text}` : text;
+}
+
+// `template` with every INTRADAY_PLACEHOLDERS filled from `config`, for the
+// session that works in `worktree` over the window starting at `since`;
+// `vaultRoot` is only what `land --vault` names. The privacy policy is in `lang`.
+export function renderIntradayPrompt(template, { vaultRoot, config, lang, worktree, since, now, packsDir = join(KIT_ROOT, 'lang') }) {
+  const defaults = defaultsFor(packsDir, lang);
+  const t = createTranslator(lang);
+  const setting = (key) => config?.intraday?.[key] ?? defaults.intraday[key];
+  const clock = vaultClock(now, config?.vault?.timezone);
+  const paths = Array.isArray(config?.git?.auto_merge_paths) ? config.git.auto_merge_paths : [];
+  return render(template, {
+    signature: signatureFor(config, defaults, 'intraday'),
+    kit: kitCommandIn(worktree),
+    vault: bashQuoted(slashed(vaultRoot)),
+    worktree,
+    window_since: vaultClock(since, config?.vault?.timezone).iso,
+    today_iso: clock.date,
+    now_iso: clock.iso,
+    log: config?.taxonomy?.log ?? defaults.taxonomy.log,
+    capture_marker: config?.taxonomy?.log_markers?.capture ?? defaults.taxonomy.log_markers.capture,
+    agent: `${config?.actors?.agent_prefix ?? defaults.actors.agent_prefix}/<model>`,
+    scope: setting('scope'),
+    read_transcript: setting('read_transcript'),
+    max_meetings: setting('max_meetings'),
+    auto_merge_paths: paths.length > 0 ? paths.map((path) => `\`${path}\``).join(', ') : t('intraday.no_auto_merge_paths'),
+    [PRIVACY_PLACEHOLDER]: privacyPolicyFor({ vaultRoot, config, t }),
+  });
+}
+
 function firstLineOf(text) {
   return String(text ?? '').trim().split('\n')[0] ?? '';
 }
@@ -477,6 +537,7 @@ function parseArgs(argv) {
   if (first === '--check') return parseVaultOption(argv, 1, { mode: 'check', vault: undefined });
   if (first === 'curate') return parseVaultOption(argv, 1, { mode: 'curate', vault: undefined });
   if (first === 'briefing') return parseVaultOption(argv, 1, { mode: 'briefing', vault: undefined });
+  if (first === 'intraday') return parseVaultOption(argv, 1, { mode: 'intraday', vault: undefined });
   if (first === 'skill') {
     const name = argv[1];
     if (name === undefined) return { error: 'skill_name_missing' };
@@ -528,6 +589,14 @@ export async function runPrompt(argv, io, t, deps = {}) {
 
   if (parsed.mode === 'briefing') {
     return runBriefing(io, { startDir, env, now, packsDir, deps });
+  }
+
+  // The meeting routine speaks the vault's language; a vault whose
+  // configuration does not load, the caller's.
+  if (parsed.mode === 'intraday') {
+    const { root, config } = resolveVault(startDir);
+    const vaultT = createTranslator(langFor(config, env), { warn: (message) => io.stderr.write(`${message}\n`) });
+    return runIntradayPrompt({ root, config, env, now, io, t: vaultT, deps: { ...deps, packsDir } });
   }
 
   // mode === 'skill'. Unlike the usage errors above (a malformed
@@ -652,10 +721,12 @@ function runBriefing(io, { startDir, env, now, packsDir, deps }) {
   let text;
   let problems;
   let selection = null;
+  let landedUntil = null;
   try {
     const facts = briefingFacts({ root, config, machine, stateDir, now, env, deps: deps.facts ?? {} });
     const resolved = briefingBlocks(config, root);
     problems = resolved.problems;
+    if (!String(facts.landed.problem).startsWith('unreadable:') && resolved.blocks.some((block) => block.id === 'landed')) landedUntil = now.toISOString();
     if (resolved.blocks.some((block) => block.id === 'questions')) selection = selectQuestions(facts.questions, briefingLimits(config).maxQuestions);
     const log = config.taxonomy?.log ?? defaultsFor(packsDir, lang).taxonomy.log;
     const blocksText = renderBlocks({ ...resolved, facts, config, root, t, kit: kitCommandIn(root), log, selection });
@@ -680,6 +751,16 @@ function runBriefing(io, { startDir, env, now, packsDir, deps }) {
         : `${typeof error.code === 'string' ? error.code : error.name}: ${firstLineOf(error.message)}`;
       io.stderr.write(`${t('prompt.briefing_mark_failed', { detail })}\n`);
       text = `${text.replace(/\n*$/, '')}\n\n${t('briefing.questions_not_recorded')}\n`;
+    }
+  }
+
+  // The cursor moves once the landed block was shown, unless the log itself could not be read (records may have been missed).
+  if (landedUntil !== null) {
+    try {
+      mkdirSync(stateDir, { recursive: true });
+      writeFileSync(join(stateDir, STATE_FILES.BRIEFING_CURSOR), `${JSON.stringify({ landedUntil })}\n`);
+    } catch (error) {
+      io.stderr.write(`${t('prompt.briefing_mark_failed', { detail: typeof error.code === 'string' ? error.code : error.name })}\n`);
     }
   }
 

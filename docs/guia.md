@@ -205,6 +205,8 @@ brain-kit schedule install caminho/do/vault
 brain-kit preflight caminho/do/vault
 brain-kit questions list caminho/do/vault
 brain-kit schedule install --job briefing caminho/do/vault
+brain-kit land --vault caminho/do/vault
+brain-kit schedule install --job intraday caminho/do/vault
 ```
 
 O `init` cria um vault novo num diretório vazio ou novo, em inglês ou português: o
@@ -384,6 +386,42 @@ A skill `seed-rituals` preenche a tabela do ritmo semanal do vault a partir da s
 na sua própria sessão, com a sua confirmação para cada linha. O
 [docs/connectors.md](connectors.md) explica o que cada fonte lê, como ligá-la, os
 estados e o que fazer em cada um, e a política de privacidade.
+
+## Auto-merge e a rotina de reuniões
+
+Por padrão, todo pull request que o kit abre espera o seu merge. Um vault pode mudar isso para
+os registros que o kit propõe. `git.auto_merge: true`, com `git.auto_merge_paths` nomeando as
+pastas e os arquivos `.md` que um pull request pode tocar, faz o kit pôr na fila cada pull
+request que o `propose` publica e fazer o merge dele, no servidor, quando os checks passam e só
+se todo arquivo estiver dentro dessa lista (nunca `scripts/`, um `AGENTS.md`, um `CLAUDE.md` ou
+um `GEMINI.md`). O `brain-kit land` faz isso à mão, e toda rodada diária faz no começo e no fim;
+uma fila que não está vazia depois da passada do começo para a rodada (saída 75,
+`landing_pending`) em vez de registrar a mesma coisa duas vezes. Um merge feito pelo kit não é
+a sua confirmação e nunca grava `verified`: você lê o que entrou no bloco `landed` do briefing
+(um vault com lista própria em `briefing.blocks` precisa incluí-lo à mão), e `git revert -m 1
+<merge>` desfaz. A trava parte do princípio de que o repositório local não é hostil.
+`curate.worktree: true` (padrão `false`) faz a rodada trabalhar num worktree próprio do kit,
+então as suas edições não commitadas nem adiam a rodada nem entram nela; a chave é lida do seu
+checkout local antes do sync, então desligá-la no branch padrão só vale quando o seu checkout
+tiver a mudança.
+
+A rotina de reuniões registra cada reunião do Claude Meetings uns 15 minutos depois que ela
+termina. O login do CLI não lê o Claude Meetings, então a rotina é uma tarefa agendada do
+aplicativo desktop do Claude, como o briefing: ligue `intraday.enabled: true` (exige um
+`intraday.start_day` e `git.auto_merge: true`, com o seu log dentro de `git.auto_merge_paths`;
+com o auto-merge desligado, cada execução para e avisa você uma vez), escreva `intraday.schedule` (um cron de
+cinco campos, como `*/15 7-21 * * *`) e `intraday.signature` no seu `brain-kit.config.json`
+(o `schedule install --job intraday` se recusa sem eles), rode o comando e crie no aplicativo a
+tarefa que ele imprime. Custa uma sessão a cada 15 minutos, do mesmo limite de uso da rodada.
+Se as execuções dela continuam falhando (uma sessão que falhou, um conector que falta, uma
+parada que precisa de você) por seis horas, contadas da primeira falha depois de uma execução
+que deu certo, ela avisa você uma vez; então, se a última execução da noite deu certo, uma
+falha na primeira execução da manhã nunca dispara o aviso. Uma execução que a rede ou outra
+execução do kit segurou, ou que o freio do auto-merge parou, não conta para nenhum lado e
+nunca dispara o aviso. O bloco `landed` do briefing diz quando a rotina está falhando, ou não
+roda, há mais de um dia.
+O [docs/scheduling.md](scheduling.md#auto-merge-the-kit-worktree-and-the-meeting-routine) tem
+as regras, as chaves e os resultados (está em inglês).
 
 ## O briefing matinal
 

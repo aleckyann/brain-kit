@@ -5,13 +5,22 @@
 // its arguments, a fake transcripts tree with one session inside
 // yesterday (UTC, the fixture configuration's zone), and a scenario file
 // for the fake claude. Nothing here reaches a network or a real claude.
+//
+// With `autoMerge`, the configuration lands `notes/` (git.auto_merge), and
+// remote.origin.url names a GitHub repository, as the landing step needs to
+// tell gh which one, while an insteadOf rule (fetch) and a pushurl (push,
+// which propose pins to the url as written) keep git on the bare remote.
+// The fake gh answers the landing step from the file `landSpec` writes
+// (./fake-gh-land.mjs), and `queuePr` publishes and queues a record branch.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { KIT_ROOT } from '../../src/version.mjs';
+import { enqueue } from '../../src/landing/queue.mjs';
 import { git } from './git-repo.mjs';
+import { writeLand } from './fake-gh-land.mjs';
 import { makeProposeWorld, note } from './propose-world.mjs';
 import { user, assistant } from './transcripts-world.mjs';
 
@@ -85,7 +94,9 @@ export function utcDay(offsetDays = 0) {
   return new Date(Date.now() + offsetDays * DAY_MS).toISOString().slice(0, 10);
 }
 
-export function makeCurateWorld({ machine: machineExtra = {}, config: editConfig = null } = {}) {
+export const GITHUB_URL = 'https://github.com/ana/vault.git';
+
+export function makeCurateWorld({ machine: machineExtra = {}, config: editConfig = null, autoMerge = false } = {}) {
   const world = makeProposeWorld();
   const state = world.env.BRAIN_KIT_STATE_DIR;
   mkdirSync(state, { recursive: true, mode: 0o700 });
@@ -93,11 +104,20 @@ export function makeCurateWorld({ machine: machineExtra = {}, config: editConfig
   // The vault's configuration, committed and pushed so sync finds it level.
   const configFile = join(world.vault, 'brain-kit.config.json');
   const config = JSON.parse(readFileSync(configFile, 'utf8'));
+  if (autoMerge) {
+    config.git.auto_merge = true;
+    config.git.auto_merge_paths = ['notes/'];
+  }
   if (editConfig) editConfig(config);
   writeFileSync(configFile, `${JSON.stringify(config, null, 2)}\n`);
   git(world.vault, ['add', '-A']);
   git(world.vault, ['commit', '-q', '--allow-empty', '-m', 'curate world config']);
   git(world.vault, ['push', '-q', 'origin', 'main']);
+  if (autoMerge) {
+    git(world.vault, ['config', 'remote.origin.url', GITHUB_URL]);
+    git(world.vault, ['config', `url.${world.remote}.insteadOf`, GITHUB_URL]);
+    git(world.vault, ['config', 'remote.origin.pushurl', world.remote]);
+  }
 
   // One transcript with a message inside yesterday.
   const projects = join(world.base, 'projects');
@@ -147,6 +167,7 @@ export function makeCurateWorld({ machine: machineExtra = {}, config: editConfig
     BRAIN_KIT_LANG: 'en',
     BRAIN_KIT_LEAK_PATTERNS: patterns,
     CLAUDE_CONFIG_DIR: claudeConfig,
+    ...(autoMerge ? { FAKE_GH_LAND: join(world.base, 'fake-gh-land.json') } : {}),
   };
 
   // The scenario of a round that reads what it is handed (the digest of
@@ -194,6 +215,27 @@ export function makeCurateWorld({ machine: machineExtra = {}, config: editConfig
     setMachine(fields) {
       Object.assign(machine, fields);
       writeFileSync(machineFile, `${JSON.stringify(machine, null, 2)}\n`, { mode: 0o600 });
+    },
+    // What gh answers the landing step, per branch: { views, merge }.
+    landSpec(spec) {
+      writeLand(world.base, spec);
+    },
+    // A record commit on top of the remote's main, published as `branch`
+    // and queued as propose queues one; the vault's tree and HEAD stay put.
+    queuePr(branch, files = { 'notes/queued.md': note('Queued') }) {
+      git(world.vault, ['checkout', '-q', '-b', 'queue-pr']);
+      for (const [path, content] of Object.entries(files)) {
+        mkdirSync(join(world.vault, path, '..'), { recursive: true });
+        writeFileSync(join(world.vault, path), content);
+        git(world.vault, ['add', path]);
+      }
+      git(world.vault, ['commit', '-q', '-m', 'record']);
+      const commit = git(world.vault, ['rev-parse', 'HEAD']).trim();
+      git(world.vault, ['checkout', '-q', 'main']);
+      git(world.vault, ['branch', '-q', '-D', 'queue-pr']);
+      git(world.vault, ['push', '-q', 'origin', `${commit}:refs/heads/${branch}`]);
+      assert.equal(enqueue(world.vault, { branch, commit, at: new Date().toISOString(), opened: true }, { env }).ok, true);
+      return commit;
     },
     claudeConfig,
     // The fake user settings.json a connector-mode round reads.

@@ -220,7 +220,22 @@
         "pr_body": { "type": "string" },
         "ci": { "type": "string", "enum": ["github-actions", "none"] },
         "ci_engine_ref": { "type": ["string", "null"] },
-        "forbid_agent_push_to_default": { "type": "boolean" }
+        "forbid_agent_push_to_default": { "type": "boolean" },
+        "auto_merge": { "type": "boolean" },
+        "auto_merge_paths": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "intraday": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "schedule": { "type": "string", "pattern": "^\\S+(\\s+\\S+){4}$" },
+        "prompt": { "type": "string" },
+        "signature": { "type": "string", "minLength": 1 },
+        "start_day": { "type": ["string", "null"], "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "scope": { "enum": ["all", "mine", "shared_with_me"] },
+        "read_transcript": { "enum": ["ambiguity", "never"] },
+        "max_meetings": { "type": "integer", "minimum": 1 }
       }
     },
     "hooks": {
@@ -241,6 +256,7 @@
         "budget_usd": { "type": ["number", "null"], "exclusiveMinimum": 0 },
         "timeout_minutes": { "type": ["number", "null"], "exclusiveMinimum": 0, "maximum": 35791 },
         "network_min_wait_ms": { "type": "integer", "minimum": 0 },
+        "worktree": { "type": "boolean" },
         "caps": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } },
         "promotion_map": { "type": "object", "additionalProperties": { "type": "string" } },
         "sources": {

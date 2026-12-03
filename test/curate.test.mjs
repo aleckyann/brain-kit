@@ -384,11 +384,12 @@ test('a model run that otherwise succeeded but leaves a required source open is 
   assert.equal(w.watermark(), null);
 });
 
-test('a lock held by a live process exits 75 naming it, and the round does nothing', () => {
+test('a lock held by a live process exits 75 naming it, and the round does nothing', async () => {
   const w = makeCurateWorld();
   const held = acquireLock(w.vault, { command: 'sync', env: w.env });
   try {
-    const r = w.curate();
+    // In this process, with ruling R41's wait for a kit command's lock cut short (a CLI run waits up to 150 s).
+    const r = await curateInProcess(w, [], { lockWaitMs: 60, lockPollMs: 10 });
     assert.equal(r.status, EXIT.TEMPFAIL, r.stderr);
     assert.match(r.stderr, new RegExp(`pid ${process.pid}`));
     assert.deepEqual(traces(w), NONE);
@@ -670,7 +671,7 @@ test('the order: a failing step leaves no trace of any step after it', async () 
   const steps = [];
   r = await curateInProcess(w, [], { onStep: (step) => steps.push(step) });
   assert.equal(r.status, EXIT.OK, r.stderr);
-  assert.deepEqual(steps, ['machine', 'lock', 'network', 'index_lock', 'sync', 'config', 'window', 'dirty', 'snapshot', 'cli', 'sources', 'model', 'evidence', 'cleanup', 'watermark']);
+  assert.deepEqual(steps, ['machine', 'lock', 'lease', 'network', 'index_lock', 'landing', 'sync', 'config', 'window', 'dirty', 'snapshot', 'cli', 'sources', 'model', 'evidence', 'cleanup', 'land', 'watermark']);
 });
 
 test('--dry takes no lock, writes no state, runs no check and prints the window and the command line', () => {

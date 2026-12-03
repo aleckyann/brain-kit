@@ -7,7 +7,7 @@ Names of people, companies and tools were removed on purpose.
 
 Seventy three lessons were extracted from the original vault, written up as seventy
 two entries: the four day curation outage of September 2026 produced two lessons about
-the same incident and is written up once, under 13/09/2026. Sixteen entries were added
+the same incident and is written up once, under 13/09/2026. Seventeen entries were added
 since, each dated: the leak gate that blocked its own release tag (18/09/2026), the
 selection of transcripts by modification time (24/09/2026), the settings a headless
 run inherits (24/09/2026), which the kit's own build produced, the round that took its
@@ -24,7 +24,8 @@ resolution that was not back when the round fired on resume (07/10/2026), the ti
 fires on resume whatever `Persistent=` says (09/10/2026), the minutes of a committee
 that lived in a shared folder no door reached (09/10/2026) and, found by an audit of
 that vault, a key written eighteen times in a note's frontmatter that every check read
-as once (11/11/2026). Eighty eight
+as once (11/11/2026), and, found probing the connector before designing the meeting
+routine, the sign-in of the CLI that cannot read Claude Meetings (02/12/2026). Eighty nine
 entries follow. Where a lesson carries no date of its own,
 the entry says "Undated" and explains why.
 
@@ -1201,6 +1202,28 @@ Code is `absent`), the state-change notification and the session's status line
 (`src/commands/curate.mjs`, `src/hooks/session-start.mjs`), `brain-kit doctor` check
 `connectors`, [connectors.md](connectors.md),
 `test/incidents/2026-09-14-connector-disabled.test.mjs` (Phase 3).
+
+### 02/12/2026: the CLI's sign-in cannot read Claude Meetings, so the meeting routine is an application task
+**What happened.** A probe with `claude -p` (Claude Code 2.1.333, the owner's login) saw the
+server `claude.ai Meetings` connected and its five tools listed, but `list_meetings` answered
+`is_error`: the sign-in lacks project access (the `user:projects:read` permission), and the
+tool says to use Claude.ai or Claude Desktop; signing in again only helps in an application
+that asks for the permission, which public releases of Claude Code do not. A session of the
+desktop application read the same meetings. On that day the connector held five ended meetings
+and one failed one, and none was in the vault: the daily round could not have read them, and
+a check of the connector's state would have shown the server as connected.
+**Rule.** The kit never tries to read Claude Meetings from the CLI, in a round or anywhere
+else. The meeting routine is a scheduled task of the Claude desktop application, the way the
+briefing is, and a session of it without the tools ends with the outcome `connector_missing`,
+notified once. Connected is not readable: a connector listed in the CLI says nothing about
+what its sign-in may read.
+**Where it lives in brain-kit.** `schedule install --job intraday`
+(`src/commands/schedule.mjs`), `prompt intraday` (`src/intraday/prompt.mjs`),
+`land --intraday` (`src/commands/land.mjs`), `doctor`'s `intraday` check,
+[connectors.md](connectors.md#claude-meetings-read-only-by-the-desktop-applications-task) and
+[scheduling.md](scheduling.md#the-meeting-routine);
+`test/intraday-prompt.test.mjs`, `test/land-intraday.test.mjs` and
+`test/schedule-intraday.test.mjs`.
 
 ## The Stop hook and the session
 

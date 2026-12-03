@@ -24,7 +24,7 @@ const UTC3 = 'America/Argentina/Buenos_Aires';
 const NOW = new Date('2026-09-25T12:00:00Z');
 const REAL_GIT = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8', env: CLEAN_ENV }).stdout.trim();
 
-const FACT_KEYS = ['today', 'todayHuman', 'weekday', 'tz', 'lastRun', 'connectorStates', 'openPullRequests', 'stale', 'pending', 'git', 'lock', 'questions', 'incidents', 'marks'];
+const FACT_KEYS = ['today', 'todayHuman', 'weekday', 'tz', 'lastRun', 'connectorStates', 'openPullRequests', 'stale', 'pending', 'git', 'lock', 'questions', 'incidents', 'marks', 'landed'];
 
 // A fake gh that answers only the call the preflight makes: `gh api
 // --paginate ... --jq <filter>`, over pages of the GitHub API's own shape

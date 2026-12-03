@@ -32,6 +32,8 @@ import { join } from 'node:path';
 import { pathEntries } from '../platform.mjs';
 import { run as runCommand } from '../exec.mjs';
 import { STATE_FILES } from '../state.mjs';
+import { readLanded, readQueue as readLandingQueue } from '../landing/queue.mjs';
+import { readIntradayRun } from '../intraday/run-record.mjs';
 import { openIncidents, readIncidents } from '../incidents.mjs';
 import { walkVault as realWalkVault } from '../vault.mjs';
 import { listPublishable as realListPublishable, noteFileSet } from '../file-set.mjs';
@@ -201,6 +203,76 @@ function incidentFacts(stateDir, now, tz) {
     .filter(isPlainObject)
     .map((repair) => ({ atHuman: shortInstant(line.at, tz), kind: String(repair.kind ?? '-'), detail: repairDetail(repair) })));
   return { open: [...groups.values()], repairs, corrupt, problem: problem === null ? null : withoutPaths(problem) };
+}
+
+// What the kit merged since the previous briefing (the cursor `prompt
+// briefing` writes; the last 24 hours the first time) and the branches the
+// landing queue still holds, each `{ branch, reason }` with the reason the
+// most recent record gives it (ruling R40, heldReasons), null when none does.
+// Never throws: a log that cannot be read is a
+// `problem` code, and a corrupt line is counted into one. `silent` and `idle`
+// (ruling R39, as the follow-up of 03/12/2026 reads it), with the meeting
+// routine on in `config`: its bad stretch (badSince) with its last outcome, and
+// its last record's time, each when more than a day old; null otherwise.
+export function landedFacts({ root, stateDir, now, env, config = null }) {
+  let since = new Date(now.getTime() - DAY_MS);
+  try {
+    const cursor = Date.parse(JSON.parse(readFileSync(join(stateDir, STATE_FILES.BRIEFING_CURSOR), 'utf8')).landedUntil);
+    if (!Number.isNaN(cursor)) since = new Date(cursor);
+  } catch {
+    // No cursor, or one that is not readable: the last 24 hours.
+  }
+  let records = [];
+  let problem = null;
+  try {
+    const landed = readLanded(root, { env, since });
+    records = landed.records;
+    if (landed.corrupt > 0) problem = `corrupt_lines:${landed.corrupt}`;
+  } catch (error) {
+    problem = `unreadable:${typeof error.code === 'string' ? error.code : 'error'}`;
+  }
+  const queue = readLandingQueue(root, env);
+  if (problem === null && (queue.state === 'invalid' || queue.state === 'unreadable')) problem = `queue_${queue.state}`;
+  const reasons = heldReasons(stateDir);
+  const pending = queue.entries.map((entry) => ({ branch: entry.branch, reason: reasons.get(entry.branch) ?? null }));
+  return { since: since.toISOString(), records, pending, problem, ...routineSilence(config, stateDir, now) };
+}
+
+// Each branch's reason from the most recent record that names it: the daily
+// round's last-run (its starting landing at `at`, its closing one at `at` plus
+// `durationMs`) and the meeting routine's last close (its kept entries, else
+// its needsPerson pairs). A record that cannot be read names nothing.
+function heldReasons(stateDir) {
+  const mentions = [];
+  let daily = null;
+  try {
+    daily = JSON.parse(readFileSync(join(stateDir, STATE_FILES.LAST_RUN), 'utf8'));
+  } catch {
+    // No round yet, or one that cannot be read.
+  }
+  if (isPlainObject(daily)) {
+    const at = Date.parse(daily.at);
+    mentions.push([at, daily.landing?.start?.kept], [at + (Number.isFinite(daily.durationMs) ? daily.durationMs : 0), daily.landing?.end?.kept]);
+  }
+  const routine = readIntradayRun(stateDir);
+  if (routine !== null) {
+    const pairs = Array.isArray(routine.needsPerson) ? routine.needsPerson.filter((p) => typeof p === 'string').map((p) => ({ branch: p.slice(0, p.lastIndexOf(':')), reason: p.slice(p.lastIndexOf(':') + 1) })) : [];
+    mentions.push([Date.parse(routine.at), Array.isArray(routine.kept) ? routine.kept : pairs]);
+  }
+  const reasons = new Map();
+  for (const [, kept] of mentions.filter(([at, kept]) => !Number.isNaN(at) && Array.isArray(kept)).sort((a, b) => a[0] - b[0])) {
+    for (const k of kept) if (typeof k?.branch === 'string' && typeof k?.reason === 'string') reasons.set(k.branch, k.reason);
+  }
+  return reasons;
+}
+
+function routineSilence(config, stateDir, now) {
+  const run = config?.intraday?.enabled === true ? readIntradayRun(stateDir) : null;
+  const old = (at) => typeof at === 'string' && now.getTime() - Date.parse(at) > DAY_MS;
+  return {
+    silent: old(run?.badSince) ? { since: run.badSince, outcome: run.outcome ?? null } : null,
+    idle: old(run?.at) ? { since: run.at } : null,
+  };
 }
 
 // Each source a round reads (curate's own active list), with its watermark
@@ -401,5 +473,6 @@ export function briefingFacts({ root, config, machine = null, stateDir, now = ne
     questions: questionFacts(stateDir, config, today, env),
     incidents: incidentFacts(stateDir, now, tz),
     marks: markFacts(stateDir, today, config),
+    landed: landedFacts({ root, stateDir, now, env, config }),
   };
 }

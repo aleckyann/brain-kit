@@ -201,6 +201,7 @@ function allSites() {
     ...extractTranslatorCallSites(readSrc('src/commands/machine.mjs'), 'src/commands/machine.mjs'),
     ...extractTranslatorCallSites(readSrc('src/commands/verify.mjs'), 'src/commands/verify.mjs'),
     ...extractTranslatorCallSites(readSrc('src/commands/propose.mjs'), 'src/commands/propose.mjs'),
+    ...extractTranslatorCallSites(readSrc('src/commands/land.mjs'), 'src/commands/land.mjs'),
     ...extractTranslatorCallSites(readSrc('src/commands/watermark.mjs'), 'src/commands/watermark.mjs'),
     ...extractTranslatorCallSites(readSrc('src/commands/preflight.mjs'), 'src/commands/preflight.mjs'),
     ...extractTranslatorCallSites(readSrc('src/commands/schedule.mjs'), 'src/commands/schedule.mjs'),
@@ -213,6 +214,8 @@ function allSites() {
     // Phase 4, task 3: the briefing's blocks, rendered in the vault's language.
     ...extractTranslatorCallSites(readSrc('src/briefing/blocks.mjs'), 'src/briefing/blocks.mjs'),
     ...extractTranslatorCallSites(readSrc('src/sources/calendar-google.mjs'), 'src/sources/calendar-google.mjs'),
+    ...extractTranslatorCallSites(readSrc('src/intraday/run-record.mjs'), 'src/intraday/run-record.mjs'),
+    ...extractTranslatorCallSites(readSrc('src/intraday/prompt.mjs'), 'src/intraday/prompt.mjs'),
     // The privacy policy's sentences and its one line (02/10/2026).
     ...extractTranslatorCallSites(readSrc('src/privacy-policy.mjs'), 'src/privacy-policy.mjs'),
   ];

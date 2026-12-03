@@ -40,6 +40,7 @@ import { LOCAL_GIT_VARS, localGitVarNames } from '../src/git-env.mjs';
 import { TEMPLATE_HOOK as SHIPPED_HOOK } from '../src/init/skeleton.mjs';
 import { ROUND_TOOLS } from '../src/harness/claude-code.mjs';
 import { claudeProjectName } from '../src/sources/transcripts-claude-code.mjs';
+import { kitWorktreePath } from '../src/worktree.mjs';
 
 const BIN = join(KIT_ROOT, 'bin', 'brain-kit.mjs');
 // A clone address is not an e-mail address: the sign is joined at run time so the
@@ -384,7 +385,7 @@ test('the check table is exactly the phase 1, 2, 3, 4, 5a and 6 set, each named 
     'node-version', 'git-present', 'default-branch-known', 'hooks-path', 'brain-kit-on-path', 'config-valid', 'manifest-valid', 'machine-valid',
     'state-dir-resolves', 'state-dir-mode', 'digest-dir', 'legacy-lock', 'kit-version', 'gh-present', 'gh-auth', 'claude-present', 'gitignore-node-modules', 'privacy-policy', 'privacy-keywords',
     'claude-real', 'claude-isolation-flags', 'round-scope', 'cost-cap', 'turn-cap', 'time-cap', 'include-projects', 'connectors', 'watermark', 'last-run', 'schedule', 'notify',
-    'briefing',
+    'briefing', 'intraday',
   ]);
 });
 
@@ -3823,6 +3824,24 @@ test('connectors: a user rule for a source\'s whole server is named for that sou
   lineFor(report, 'meeting_notes', 'doctor.connectors.unseen');
 });
 
+// Ruling R24: with curate.worktree the round's model runs in the kit's own
+// worktree and the user rules are mirrored against that folder, so doctor
+// asks chooseMode with the same root (its path only: doctor prepares nothing).
+test('connectors: with curate.worktree the user rules are judged against the kit worktree the round runs in, not the vault', async () => {
+  const over = (folder) => ({ permissions: { allow: [`Edit(/${folder}/**)`] } });
+  const blocked = (report) => connectorLines(report).filter((c) => c.messageKey === 'doctor.connectors.blocked').map((c) => c.params.detail.messageKey);
+  // Off: a rule over the whole vault refuses connector mode.
+  let fx = setup({ config: connectorConfig() });
+  let r = await doctor(fx, ['--only', 'connectors'], { env: userSettings(fx, over(realpathSync(fx.root))) });
+  assert.deepEqual(blocked(r.report), ['curate.user_rules.covers_vault']);
+  // On: that rule names a folder the round never writes in, and one over the kit worktree refuses it instead.
+  fx = setup({ config: connectorConfig((c) => { c.curate.worktree = true; }) });
+  r = await doctor(fx, ['--only', 'connectors'], { env: userSettings(fx, over(realpathSync(fx.root))) });
+  assert.deepEqual(blocked(r.report), []);
+  r = await doctor(fx, ['--only', 'connectors'], { env: userSettings(fx, over(kitWorktreePath(fx.root, 'curate', fx.env))) });
+  assert.deepEqual(blocked(r.report), ['curate.user_rules.covers_vault']);
+});
+
 // Phase 5a, task 4, ruling R-A5: team_authorization replaced
 // team_calendars_consent_noted, which no round reads any more; while the old
 // key is in the configuration, whatever its value and whether or not the
@@ -4214,7 +4233,7 @@ test('runChecks reports a check that returns an empty list as that check\'s fail
 // --- load order --------------------------------------------------------------
 
 test('checks.mjs, schedule.mjs and curate.mjs import each other in a cycle and load whichever comes first', () => {
-  for (const file of ['src/doctor/checks.mjs', 'src/commands/schedule.mjs', 'src/commands/curate.mjs', 'src/commands/doctor.mjs', 'src/briefing/questions.mjs', 'src/briefing/blocks.mjs']) {
+  for (const file of ['src/doctor/checks.mjs', 'src/commands/schedule.mjs', 'src/commands/curate.mjs', 'src/commands/doctor.mjs', 'src/briefing/questions.mjs', 'src/briefing/blocks.mjs', 'src/intraday/run-record.mjs', 'src/notify.mjs']) {
     const url = new URL(`../${file}`, import.meta.url).href;
     const r = spawnSync(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(url)});`], { encoding: 'utf8' });
     assert.equal(r.status, 0, `${file}: ${r.stderr}`);

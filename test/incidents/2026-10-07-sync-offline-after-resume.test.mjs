@@ -15,7 +15,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EXIT } from '../../src/exit-codes.mjs';
-import { OFFLINE_PATTERNS } from '../../src/commands/curate.mjs';
+import { OFFLINE_PATTERNS } from '../../src/git.mjs';
 import { createTranslator } from '../../src/lang.mjs';
 import { git } from '../helpers/git-repo.mjs';
 import { BIN, makeCurateWorld } from '../helpers/curate-world.mjs';

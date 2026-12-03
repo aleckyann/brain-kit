@@ -17,6 +17,9 @@
 //     login) or `hang` (it does not finish in time); FAKE_GH_AUTH_OK_HOST
 //     names the one host it answers for, and it exits 1 for any other, as a
 //     gh holding a stale account does.
+//     With FAKE_GH_LAND (a JSON file, see ./fake-gh-land.mjs) the landing
+//     step's `pr view` (the one asking for statusCheckRollup) and `pr merge`
+//     are answered from it, per branch; propose's own view is not.
 //     Each call also
 //     records its working directory and the git and prompt variables it saw. `absentPath()` is a PATH with the real git and no gh at
 //     all, so a gh installed on this machine can never answer a test.
@@ -50,6 +53,8 @@ for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_TERMINAL_
 const entry = { args, cwd: process.cwd(), env };
 const isCreate = args[0] === 'pr' && args[1] === 'create';
 const isView = args[0] === 'pr' && args[1] === 'view';
+// The landing step's view is the one that asks for the checks; propose's own view does not.
+const landView = (a) => a[0] === 'pr' && a[1] === 'view' && String(a[a.indexOf('--json') + 1]).includes('statusCheckRollup');
 const isAuth = args[0] === 'auth' && args[1] === 'status';
 if (isCreate) {
   const at = args.indexOf('--body-file');
@@ -58,6 +63,22 @@ if (isCreate) {
 }
 const before = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
 fs.appendFileSync(log, JSON.stringify(entry) + '\\n');
+// FAKE_GH_LAND: JSON file, per branch { views: [payloads served in order, the last repeating], merge: { status, stderr, run } };
+// run, an argv, is what the merge does on the server (a test moves the remote's branch with it).
+if (process.env.FAKE_GH_LAND && (landView(args) || (args[0] === 'pr' && args[1] === 'merge'))) {
+  const all = JSON.parse(fs.readFileSync(process.env.FAKE_GH_LAND, 'utf8'));
+  // a merge names the pull request by number, a view by branch
+  const spec = all[args[2]] || Object.values(all).find((s) => s.views.some((v) => String(v.number) === args[2]));
+  if (!spec) { process.stderr.write('no pull requests found for branch "' + args[2] + '"\\n'); process.exit(1); }
+  if (isView) {
+    const served = before.filter((e) => landView(e.args) && e.args[2] === args[2]).length;
+    process.stdout.write(JSON.stringify(spec.views[Math.min(served, spec.views.length - 1)]) + '\\n');
+    process.exit(0);
+  }
+  if (spec.merge.run) require('node:child_process').spawnSync(spec.merge.run[0], spec.merge.run.slice(1), { stdio: 'ignore' });
+  if (spec.merge.stderr) process.stderr.write(spec.merge.stderr);
+  process.exit(spec.merge.status);
+}
 if (isAuth) {
   const at = args.indexOf('--hostname');
   const host = at === -1 ? null : args[at + 1];

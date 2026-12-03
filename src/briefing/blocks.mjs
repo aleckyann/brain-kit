@@ -40,7 +40,7 @@ import { isAbsolute, join, posix, relative, sep } from 'node:path';
 import { KIT_ROOT } from '../version.mjs';
 import { REFERENCE_LANG, SUPPORTED_LANGS } from '../lang.mjs';
 import { inNeverRead } from './pending.mjs';
-import { humanDay } from './facts.mjs';
+import { humanDay, humanInstant } from './facts.mjs';
 import {
   itemLines, problemLine, renderGit, renderLastRun, renderLock, renderPullRequests, renderStale,
 } from '../commands/preflight.mjs';
@@ -52,6 +52,7 @@ export const BLOCKS = Object.freeze({
   upcoming: 'fact',
   undated: 'fact',
   open_prs: 'fact',
+  landed: 'fact',
   stale: 'fact',
   questions: 'fact',
   blind_spots: 'judgement',
@@ -465,6 +466,23 @@ export function strategyDoc(config, root) {
   return { found: false, reason: 'no_match', index: checked.path, contains };
 }
 
+function landedBlock(landed, { t, tz }) {
+  if (landed.problem !== null) return [t('briefing.landed_problem', { problem: landed.problem }), ...landedLines(landed, t, tz)];
+  return landedLines(landed, t, tz);
+}
+
+function landedLines(landed, t, tz) {
+  // M3: one found merged (by a person, or a merge whose answer was lost) is never said as the kit's.
+  const merged = landed.records.length > 0
+    ? landed.records.map((r) => t(r.found_merged === true ? 'briefing.landed_found_merged' : 'briefing.landed_item', { number: r.number, title: r.title, url: r.url }))
+    : [t('briefing.landed_none')];
+  // Ruling R39: a meeting routine failing, or not run, for a day is said here, where the owner reads what landed.
+  const silent = landed.silent ? [t('briefing.landed_silent', { since: humanInstant(landed.silent.since, tz) ?? landed.silent.since, outcome: landed.silent.outcome ?? '-' })] : [];
+  const idle = landed.idle ? [t('briefing.landed_idle', { since: humanInstant(landed.idle.since, tz) ?? landed.idle.since })] : [];
+  const held = landed.pending.map((p) => (p.reason === null ? t('briefing.landed_pending', { branch: p.branch }) : t('briefing.landed_pending_reason', { branch: p.branch, reason: p.reason })));
+  return [...merged, ...held, ...silent, ...idle];
+}
+
 function blindSpotsBlock(readList, log, { t }) {
   const paths = readList.length > 0 ? codeList(readList) : [t('briefing.none_listed')];
   const logPath = codeList([log])[0];
@@ -523,6 +541,7 @@ function titleOf(t, block) {
     case 'upcoming': return t('briefing.title_upcoming');
     case 'undated': return t('briefing.title_undated');
     case 'open_prs': return t('briefing.title_open_prs');
+    case 'landed': return t('briefing.title_landed');
     case 'stale': return t('briefing.title_stale');
     case 'questions': return t('briefing.title_questions');
     case 'blind_spots': return t('briefing.title_blind_spots');
@@ -577,6 +596,7 @@ export function renderBlocks({ blocks, problems, facts, config, root, t, kit, lo
       case 'upcoming':
       case 'undated': lines = pendingBlock(block.id, facts, { t, split, firstPending, firstTitle, mark }); break;
       case 'open_prs': lines = renderPullRequests(facts, t); break;
+      case 'landed': lines = landedBlock(facts.landed, { t, tz: config.vault?.timezone }); break;
       case 'stale': lines = renderStale(facts, t, { mark }); break;
       case 'questions': lines = questionsBlock(facts, { t, kit, selection: selection ?? selectQuestions(facts.questions, maxQuestions), maxQuestions }); break;
       case 'blind_spots': lines = blindSpotsBlock(readList, log, { t }); break;

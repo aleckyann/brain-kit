@@ -19,7 +19,7 @@ import { makeTempDir } from './helpers/tmp.mjs';
 
 const LANGS = ['en', 'pt-BR'];
 const KIT = '"/opt/brain-kit/bin/brain-kit.mjs"';
-const DEFAULT_BLOCKS = ['sources', 'due', 'upcoming', 'undated', 'open_prs', 'stale', 'blind_spots', 'strategy', 'questions'];
+const DEFAULT_BLOCKS = ['sources', 'due', 'upcoming', 'undated', 'open_prs', 'landed', 'stale', 'blind_spots', 'strategy', 'questions'];
 
 function packConfig(lang) {
   const config = JSON.parse(readFileSync(join(KIT_ROOT, 'lang', lang, 'config.defaults.json'), 'utf8'));
@@ -70,6 +70,7 @@ function facts(over = {}) {
     },
     connectorStates: { calendar: { state: 'needs_auth', at: '2026-09-24T09:30:00Z', atHuman: '24/09/2026 09:30' } },
     incidents: { open: [], repairs: [], corrupt: 0, problem: null },
+    landed: { since: '2026-09-24T09:00:00.000Z', records: [{ at: '2026-09-25T06:00:00.000Z', number: 8, title: 'record of 25/09', url: 'https://example.invalid/pr/8', branch: 'curador/8', commit: 'b'.repeat(40) }], pending: [{ branch: 'curador/held', reason: null }], problem: null, silent: null },
     marks: { sources: {}, problem: null },
     openPullRequests: { ok: true, reason: null, detail: null, items: [{ number: 7, title: 'curation of 24/09', url: 'https://example.invalid/pr/7', createdHuman: '24/09/2026' }] },
     stale: { ok: true, reason: null, count: 1, notes: [{ path: 'projects/old.md', staleAfter: '2026-09-01', staleAfterHuman: '01/09/2026' }] },
@@ -105,9 +106,9 @@ function renderAll(lang, config, root, { list, f = facts(), mark = null, selecti
 
 // ------------------------------------------------------------ the catalog and the default
 
-test('BLOCKS is the catalog: seven fact blocks and three judgement blocks', () => {
+test('BLOCKS is the catalog: eight fact blocks and three judgement blocks', () => {
   assert.deepEqual(BLOCKS, {
-    sources: 'fact', due: 'fact', upcoming: 'fact', undated: 'fact', open_prs: 'fact', stale: 'fact', questions: 'fact',
+    sources: 'fact', due: 'fact', upcoming: 'fact', undated: 'fact', open_prs: 'fact', landed: 'fact', stale: 'fact', questions: 'fact',
     blind_spots: 'judgement', strategy: 'judgement', today_calendar: 'judgement',
   });
 });
@@ -252,7 +253,7 @@ for (const lang of LANGS) {
     for (const id of ALL) assert.ok(text.includes(t(`briefing.title_${id}`)), `${lang}: ${id}`);
     assert.doesNotMatch(text, /\{[a-z_]+\}/);
     assert.doesNotMatch(text, /\{\{/);
-    for (const fact of ['24/09/2026 09:30', '#7 curation of 24/09', 'projects/old.md', '01/09/2026', 'Send the report', '24/09/2026', 'Call the bank',
+    for (const fact of ['24/09/2026 09:30', '#7 curation of 24/09', '#8 record of 25/09', 'curador/held', 'projects/old.md', '01/09/2026', 'Send the report', '24/09/2026', 'Call the bank',
       '25/09/2026', 'Send the deck', '29/09/2026', 'Plan Q4', '"31/02/2026"', 'q-0000000a', 'q-0000000b', 'q-0000000c', '/state/questions.log', '{oops']) {
       assert.ok(text.includes(fact), `${lang}: ${fact}`);
     }

@@ -2,6 +2,66 @@
 
 ## Unreleased
 
+A vault can now let the kit land the records it proposes, and capture meetings as they end.
+Until now every pull request the kit opened waited for the owner's merge: on 02/12/2026 the
+original vault had no Claude Meetings meeting in it (five ended and one failed, in the
+connector) and the daily round, which only covers closed days, was the only curation. All of
+it is off until the vault's configuration turns it on, and a vault that does nothing behaves
+as before.
+
+Auto-merge. With `git.auto_merge: true` and `git.auto_merge_paths` (folders and `.md` files;
+refused in configuration when it names `scripts/`, a root `AGENTS.md`, `CLAUDE.md` or
+`GEMINI.md`, or a path the kit protects such as `.github/` or `.brain-kit/`), `propose` queues each branch it publishes in the git common directory, and the
+new `brain-kit land` merges it on the server through `gh`, with a merge commit, only when the
+pull request is open on the default branch with the head `propose` queued, every file is a
+regular `.md` file inside the list, it is mergeable and its checks all finished, none failed
+and at least one `SUCCESS` (`NEUTRAL` and `SKIPPED` are accepted beside it), or
+`git.ci: "none"`; a check still running is waited for up to 90 seconds. The merge commit's body
+says the kit landed it and that nobody reviewed it first. The rules are read
+from the default branch's fetched tip, never from the checkout. The daily round lands the
+queue at its start and its end, and fails closed: a queue that is not empty before the model
+stops the round with exit 75 (`landing_pending`), so a capture waiting to land is never
+captured twice. Both routines notify the queue by one rule: a pull request a person must act
+on at once, a wait (checks running, a fetch that failed) only after the same wait has been
+seen for two hours, never by how long the entry has been queued, and each condition once
+across both, recorded in `brain-kit-notified.json` in the git common directory. The briefing gains a `landed` block (what merged without a person since the
+previous briefing, a pull request found already merged said as such, and what is still
+queued with its latest reason), in both packs' default list. The curate
+prompt's approval lines no longer say that the owner's merge is the only door: the agent
+still never writes `verified`, and a landing confirms nothing. The gate assumes the local
+repository is not hostile, since the repository has no branch protection.
+
+The kit worktree. `curate.worktree: true` (default `false`) makes the daily round work in a
+worktree of its own, reset to the default branch's fetched tip each time, so a dirty
+checkout no longer postpones rounds and no round reads, restores or commits a person's edit.
+The person's checkout, which the briefing reads, is fast-forwarded after each landing only
+when it is on the default branch with nothing uncommitted, and left as it is otherwise; `land`
+does the same when something landed. The setting is read from the vault's local checkout
+before the sync. A round that finds the kit lock held by a kit command now waits for it up
+to 150 seconds before exiting 75.
+
+The meeting routine. Claude Meetings cannot be read from the CLI (its sign-in lacks
+`user:projects:read`; docs/incidents.md, 02/12/2026), so the routine is a scheduled task of the
+Claude desktop application, every 15 minutes by default: `intraday.*` in the configuration
+(`enabled` needs a `start_day`, and with `git.auto_merge: true` the log inside
+`git.auto_merge_paths`; with auto-merge off each run stops as `auto_merge_off`, the brake;
+`schedule` and `signature` must be
+written in the vault's configuration), `schedule install|status|uninstall --job intraday`,
+`brain-kit prompt intraday`, which takes the lock, writes a 30 minute lease the daily round
+waits for, lands the queue and prepares a worktree before printing the session's
+instructions, and `brain-kit land --intraday --outcome <captured|nothing_new|partial|
+connector_missing|failed>`, which closes the run in `last-run-intraday.json` without touching
+the round's `last-run.json`, watermark or incidents. A routine whose runs keep failing for
+six hours, counted from the first failure after a run that worked (the night between the last
+run and the first is longer than that), is notified once; an offline run, a held lock and the
+`auto_merge_off` brake, which is notified once on its own, count neither way. The `landed`
+block says when the routine has been failing, or has not run, for more than a day. A meeting the daily round captured from its Gemini note and the
+routine captured from Claude Meetings meet through `evento:<calendar_event_id>`, which both
+write and both search, so neither captures it twice. `doctor` gains the `intraday` check, and
+the curator keeps the routine's sessions out of the transcripts source by signature and task
+name. The texts (docs/scheduling.md, docs/briefing.md, docs/connectors.md, both guides and
+the README) say what the kit does, and the usage lists the new commands.
+
 A note born from a capture now cites the log by day. The curator's prompts (the scheduled
 round and the `curate-session` skill) and the vault's CONVENTIONS template write the
 `sources` entry as `resource: /<log>#YYYY-MM-DD`, the anchor of the day heading the capture

@@ -71,16 +71,18 @@ export function isEntry(entry) {
 
 // A record's text: `{ format: 1, proposals: [entry, ...] }` with every entry
 // well formed and nothing else, or null.
-export function parseRoundRecord(text) {
+// `key` and `valid` default to the proposals record; the landing queue passes
+// its own (`entries`, its entry check).
+export function parseRoundRecord(text, key = 'proposals', valid = isEntry) {
   let value;
   try {
     value = JSON.parse(text);
   } catch {
     return null;
   }
-  if (!isPlainObject(value) || !sameKeys(value, ['format', 'proposals'])) return null;
-  if (value.format !== RECORD_FORMAT || !Array.isArray(value.proposals)) return null;
-  return value.proposals.every(isEntry) ? value : null;
+  if (!isPlainObject(value) || !sameKeys(value, ['format', key].sort())) return null;
+  if (value.format !== RECORD_FORMAT || !Array.isArray(value[key])) return null;
+  return value[key].every(valid) ? value : null;
 }
 
 // The record at `file` as it is now: undefined when there is none, null
@@ -88,7 +90,7 @@ export function parseRoundRecord(text) {
 // file, a symbolic link, or text that does not validate), the record
 // otherwise. Opened without following a link and without blocking on a
 // FIFO. Any other error is thrown.
-export function readRecordFile(file) {
+export function readRecordFile(file, key = 'proposals', valid = isEntry) {
   let fd;
   try {
     fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -99,7 +101,7 @@ export function readRecordFile(file) {
   }
   try {
     if (!fstatSync(fd).isFile()) return null;
-    return parseRoundRecord(readFileSync(fd, 'utf8'));
+    return parseRoundRecord(readFileSync(fd, 'utf8'), key, valid);
   } finally {
     closeSync(fd);
   }
@@ -132,7 +134,7 @@ const codeOf = (error) => (typeof error.code === 'string' ? error.code : 'error'
 // Returns { ok: true }, { ok: false, invalid: true } (what is there does not
 // validate and is left exactly as it is) or { ok: false, code } (an error
 // code, never an error's own text, which names the file).
-function rewriteRecord(file, change, waitMs) {
+export function rewriteRecord(file, change, waitMs, key = 'proposals', valid = isEntry) {
   const guard = `${file}.lock`;
   try {
     if (!takeRecordGuard(guard, waitMs)) return { ok: false, code: 'EBUSY' };
@@ -141,14 +143,14 @@ function rewriteRecord(file, change, waitMs) {
   }
   const tmp = `${file}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
   try {
-    const existing = readRecordFile(file);
+    const existing = readRecordFile(file, key, valid);
     if (existing === null) return { ok: false, invalid: true };
-    const proposals = change(existing === undefined ? [] : existing.proposals);
+    const proposals = change(existing === undefined ? [] : existing[key]);
     if (proposals.length === 0) {
       rmSync(file, { force: true });
       return { ok: true };
     }
-    const text = `${JSON.stringify({ format: RECORD_FORMAT, proposals }, null, 2)}\n`;
+    const text = `${JSON.stringify({ format: RECORD_FORMAT, [key]: proposals }, null, 2)}\n`;
     const fd = openSync(tmp, 'wx', 0o600);
     try {
       writeSync(fd, text);

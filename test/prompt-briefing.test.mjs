@@ -79,7 +79,7 @@ const placeholdersIn = (text) => [...new Set([...text.matchAll(/\{\{(\w+)\}\}/g)
 // ------------------------------------------------------------ the packs
 
 test('the briefing is one of the kit\'s prompts, with its own seven contract rules', () => {
-  assert.deepEqual([...PROMPT_NAMES], ['curate', 'briefing']);
+  assert.deepEqual([...PROMPT_NAMES], ['curate', 'briefing', 'intraday']);
   assert.deepEqual([...BRIEFING_RULES], ['never-read', 'facts-from-kit', 'closed-uncertainty', 'never-empty-unopened', 'questions-by-command', 'propose-only', 'honour-limits']);
 });
 
@@ -126,7 +126,7 @@ for (const lang of LANGS) {
     assert.ok(out.includes(`${kitCommandIn(world.vault)} questions add`));
     assert.ok(out.includes(`${kitCommandIn(world.vault)} propose "`));
     const ids = out.split('\n').filter((line) => line.startsWith('### ')).map((line) => /\(([a-z_]+)\)$/.exec(line)[1]);
-    assert.deepEqual(ids, ['sources', 'due', 'upcoming', 'undated', 'open_prs', 'stale', 'blind_spots', 'strategy', 'questions']);
+    assert.deepEqual(ids, ['sources', 'due', 'upcoming', 'undated', 'open_prs', 'landed', 'stale', 'blind_spots', 'strategy', 'questions']);
     for (const entry of config.briefing.never_read) assert.ok(out.includes(`- \`${entry}\``), entry);
     // The facts seam reached briefingFacts: gh was never looked for.
     assert.match(out, lang === 'en' ? /Open pull requests: not known, gh is not installed or not on PATH\./ : /Pull requests abertos: não se sabe, o gh não está instalado ou não está no PATH\./);
@@ -175,7 +175,7 @@ test('the real render records exactly the questions it places as asked today, es
   for (const day of ['2026-09-21', '2026-09-22', '2026-09-23']) markAsked(world.state, [b], day);
   const { code, out } = await briefing(world);
   assert.equal(code, EXIT.OK);
-  const block = out.slice(out.indexOf('### 9. Questions'));
+  const block = out.slice(out.indexOf('### 10. Questions'));
   assert.ok(block.indexOf(b) < block.indexOf(a), 'the escalated question first');
   assert.match(block, /the kit records the questions above as asked on 25\/09\/2026\./);
   const asked = () => Object.fromEntries(readQueue(world.state).map((q) => [q.id, q.askedOn]));
@@ -260,7 +260,7 @@ test('--check warns about the briefing overlay and the blocks, fails for one wit
   writeFileSync(overlay, `{{signature}}\n${BRIEFING_RULES.map((x) => `<!-- rule:${x} -->\n`).join('')}{{vault}}\n{{never_read}}\n{{read}}\n{{blocks}}\n{{privacy_policy}}\n`);
   const good = await briefing(world, { argv: ['--check', '--vault', world.vault] });
   assert.equal(good.code, EXIT.OK, good.out + good.err);
-  assert.equal(good.err, 'warning: briefing.blocks: entry 2, "agenda": no block of the kit has this id (the kit\'s blocks: sources, due, upcoming, undated, open_prs, stale, questions, blind_spots, strategy, today_calendar); left out.\n');
+  assert.equal(good.err, 'warning: briefing.blocks: entry 2, "agenda": no block of the kit has this id (the kit\'s blocks: sources, due, upcoming, undated, open_prs, landed, stale, questions, blind_spots, strategy, today_calendar); left out.\n');
   const outside = freshVault('en', { prompt: '/tmp/elsewhere.md' });
   const bad = await briefing(outside, { argv: ['--check', '--vault', outside.vault] });
   assert.equal(bad.code, EXIT.FAILURE);

@@ -14,6 +14,8 @@ import { acquireLock } from '../src/guards/lock.mjs';
 import { STATE_FILES } from '../src/state.mjs';
 import { appendIncident, incidentFor, openIncidents, pruneIncidents, readIncidents } from '../src/incidents.mjs';
 import { makeCurateWorld, note } from './helpers/curate-world.mjs';
+import { runCurate } from '../src/commands/curate.mjs';
+import { createTranslator } from '../src/lang.mjs';
 import { makeTempDir } from './helpers/tmp.mjs';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -238,11 +240,13 @@ test('a round that finds nothing wrong leaves no line', () => {
   assert.equal(readIncidents(w.state).lines.length, 1);
 });
 
-test('a lock held by a live process leaves no line; a lock that cannot be used leaves one, unless the run is --dry or --check', () => {
+test('a lock held by a live process leaves no line; a lock that cannot be used leaves one, unless the run is --dry or --check', async () => {
   const w = makeCurateWorld();
   const held = acquireLock(w.vault, { command: 'sync', env: w.env });
   try {
-    const r = w.curate();
+    // In this process, with ruling R41's wait for a kit command's lock cut short (a CLI run waits up to 150 s).
+    const quiet = { stdout: { write: () => {} }, stderr: { write: () => {} } };
+    const r = { status: await runCurate([], quiet, createTranslator('en'), { env: w.env, cwd: w.vault, lockWaitMs: 60, lockPollMs: 10 }), stderr: '' };
     assert.equal(r.status, EXIT.TEMPFAIL, r.stderr);
     assert.equal(w.lastRun().reasonCode, 'lock_held');
   } finally {

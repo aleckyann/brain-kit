@@ -4,6 +4,8 @@ import { validateSchema } from './schema.mjs';
 import { KIT_ROOT } from './version.mjs';
 import { decodeBytes } from './io.mjs';
 import { unsafeRuleCharacters } from './curate/rule-path.mjs';
+import { PROTECTED_PATHS } from './curate/tools.mjs';
+import { pathAllowed } from './landing/verdict.mjs';
 
 export const CONFIG_FILENAME = 'brain-kit.config.json';
 export const MACHINE_FILENAME = 'machine.json';
@@ -57,7 +59,41 @@ export function validateConfig(config) {
     errors.push(`${where}: machine-only key is not allowed in the versioned config (it belongs in ${MACHINE_FILENAME})`);
   }
   errors.push(...confidentialFieldErrors(config));
+  const paths = config?.git?.auto_merge_paths;
+  if (Array.isArray(paths)) errors.push(...autoMergePathProblems(paths));
+  const intraday = config?.intraday;
+  if (intraday?.enabled === true && typeof intraday.start_day !== 'string') {
+    errors.push('$.intraday.start_day: required (YYYY-MM-DD) when intraday.enabled is true');
+  }
+  // R43: auto-merge off is a brake the routine meets at run time (auto_merge_off), never an invalid
+  // configuration; with both on, the routine's own captures must be able to land.
+  const log = config?.taxonomy?.log;
+  if (intraday?.enabled === true && config?.git?.auto_merge === true && typeof log === 'string' && !pathAllowed(log, Array.isArray(paths) ? paths : [])) {
+    errors.push(`$.intraday.enabled: taxonomy.log (${log}) must be inside git.auto_merge_paths, or the meeting routine's captures never land`);
+  }
   return errors;
+}
+
+// What the auto-merge may never take: the kit's protected paths, the scripts
+// folder and the agent instruction files at the root. An entry is a folder
+// when it ends in "/", otherwise it must name a markdown file.
+const AUTO_MERGE_FORBIDDEN = Object.freeze([...PROTECTED_PATHS, 'scripts', 'AGENTS.md', 'CLAUDE.md', 'GEMINI.md']);
+
+export function autoMergePathProblems(paths) {
+  const problems = [];
+  paths.forEach((entry, index) => {
+    if (typeof entry !== 'string') return;
+    const where = `$.git.auto_merge_paths[${index}]`;
+    const parts = entry.split('/').filter(Boolean);
+    let why = null;
+    if (entry.startsWith('/') || /^[A-Za-z]:/.test(entry)) why = 'must be relative to the vault root';
+    else if (parts.includes('..') || parts.includes('.')) why = 'must not contain . or .. segments';
+    else if (AUTO_MERGE_FORBIDDEN.includes(parts[0])) {
+      why = `"${parts[0]}" is protected and never auto-merged`;
+    } else if (!entry.endsWith('/') && !entry.endsWith('.md')) why = 'must end in "/" (a folder) or ".md" (a file)';
+    if (why) problems.push(`${where}: ${why}`);
+  });
+  return problems;
 }
 
 // privacy.confidential_field names the frontmatter field the privacy rule

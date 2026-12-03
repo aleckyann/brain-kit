@@ -143,6 +143,7 @@ import { dirname, join, sep } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { createTranslator } from '../lang.mjs';
 import { BRIEFING_TASK_PREFIX } from '../briefing/task-id.mjs';
+import { INTRADAY_TASK_PREFIX } from '../intraday/task-id.mjs';
 import { addDays, localDay, startOfDay, wallClock } from '../guards/watermark.mjs';
 import { unsafeRuleCharacters } from '../curate/rule-path.mjs';
 import { isDrivePath, isWindows } from '../platform.mjs';
@@ -381,11 +382,11 @@ function userText(content) {
 
 // The kit's own sessions: the curator's rounds (curate.signature, and any
 // curate.extra_signatures the person lists) and, always, the morning
-// briefing's (briefing.signature, phase 4 decision B6): what a briefing
-// records it proposes itself, so the curator never reads it again as the
-// person's own work.
+// briefing's (briefing.signature, phase 4 decision B6) and the meeting
+// routine's (intraday.signature): what they record they propose themselves,
+// so the curator never reads it again as the person's own work.
 export function signaturesOf(config) {
-  const all = [config?.curate?.signature, config?.briefing?.signature, ...(config?.curate?.extra_signatures ?? [])];
+  const all = [config?.curate?.signature, config?.briefing?.signature, config?.intraday?.signature, ...(config?.curate?.extra_signatures ?? [])];
   // A blank signature would be a prefix of every message and drop every file.
   return all.filter((sig) => typeof sig === 'string' && sig.trim() !== '');
 }
@@ -472,7 +473,8 @@ function promptStarts(text, end) {
 // with text, and it is the kit's own when, trimmed, it starts with one of
 // `signatures`, or when it is the desktop application's envelope of a
 // scheduled task (above) and either the envelope's `name` starts with
-// BRIEFING_TASK_PREFIX (the kit's own briefing task, also the one of
+// BRIEFING_TASK_PREFIX or INTRADAY_TASK_PREFIX (the kit's own briefing or
+// meeting task, also the one of
 // another vault on this machine, whose signature this vault does not know)
 // or the task prompt inside starts with one of `signatures`. A blank
 // signature never counts. `schedule status --job briefing` and doctor's
@@ -491,7 +493,7 @@ export function startsWithSignature(text, signatures) {
   if (usable.some((sig) => trimmed.startsWith(sig))) return true;
   const tag = openTag(trimmed);
   if (tag === null) return false;
-  if (tag.name !== null && tag.name.startsWith(BRIEFING_TASK_PREFIX)) return true;
+  if (tag.name !== null && (tag.name.startsWith(BRIEFING_TASK_PREFIX) || tag.name.startsWith(INTRADAY_TASK_PREFIX))) return true;
   return promptStarts(trimmed, tag.end).some((at) => usable.some((sig) => trimmed.startsWith(sig, at)));
 }
 
