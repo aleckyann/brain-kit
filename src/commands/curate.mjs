@@ -17,7 +17,7 @@
 //   3b. while the meeting routine's lease is fresh, wait for it with the lock
 //       released (the routine's propose and land take it), looking again
 //       every deps.leasePollMs under the lock; still fresh after a lease's
-//       lifetime: exit 75 (lease_held)
+//       lifetime: exit 75 (lease_held). --check only says what the lease is
 //    4. wait for the network; none: exit 69 (did_not_wait is a note, R14)
 //   4b. an index.lock that cannot belong to a live git command (empty, over
 //       10 minutes old, no operation half done, a clean tree) is moved aside,
@@ -26,8 +26,9 @@
 //       (incident 06/10/2026)
 //   4c. with git.auto_merge in the working tree's configuration, land the
 //       queue (src/landing/land.mjs); anything still queued, or a queue that
-//       cannot be read: exit 75 (landing_pending), notified once per pending
-//       set, before any model
+//       cannot be read: exit 75 (landing_pending), before any model, notified
+//       only for what a person must act on, once per change. --check lands
+//       nothing: it only says what the queue holds
 //    5. sync in process, under the round's lock; diverged: 1; postponed: 75;
 //       a lost network to the remote: 69 (sync_offline); failed: 1
 //    6. only now load the configuration and check the prompt it names and
@@ -82,8 +83,8 @@
 //   14. read evidence, the sources line and the round record
 //   15. bring what the round proposed back to HEAD's content, byte-proved
 //  15b. with git.auto_merge, land the queue again, the round's own pull
-//       request included; what stays queued is a notice, sent when the kept
-//       set changed since the last round, and never changes the exit
+//       request included; what stays queued for a reason a person must act
+//       on is a notice, sent once per change, and never changes the exit
 //   16. the exit code, first match wins: isolation 1; an expired login 69
 //       (auth_expired, the reason saying to log in again with /login); a
 //       spent usage limit 75 (usage_limited, the reason saying when it
@@ -984,9 +985,25 @@ function landingPendingReason(t, held) {
   return t('curate.reason.landing_pending', { branches: held });
 }
 
-// A kept set as one comparable value, whatever order it was kept in.
-function keptKey(kept) {
-  return (Array.isArray(kept) ? kept : []).map((k) => `${k?.branch} ${k?.reason}`).sort().join('\n');
+// The reasons the next run clears by trying again (ruling R19): a pull
+// request kept for one of them is never notified, at the start or the end.
+const WAIT_REASONS = new Set(['checks_pending', 'checks_missing', 'mergeable_unknown', 'deadline']);
+
+// What a person must act on after one landing pass, as one comparable value
+// ('' when nothing): the pass's own problem (a queue that cannot be read or
+// landed), and each pull request kept for a reason that is not a wait.
+function actionKey(pass) {
+  const kept = (Array.isArray(pass?.kept) ? pass.kept : []).filter((k) => !WAIT_REASONS.has(k?.reason)).map((k) => `${k?.branch} ${k?.reason}`).sort();
+  return (typeof pass?.problem === 'string' ? [pass.problem, ...kept] : kept).join('\n');
+}
+
+// What the last round already told a person: its closing pass's kept pull
+// requests when it reached one (a closing pass notifies no problem), else
+// what stopped it at the start. Measured against this, a condition is
+// notified once, whichever pass meets it next.
+function lastActionKey(previous) {
+  if (previous?.landing?.end) return actionKey({ kept: previous.landing.end.kept });
+  return previous?.reasonCode === 'landing_pending' ? actionKey(previous.landing?.start) : '';
 }
 
 // The environment the model runs with: the caller's, the round's token
@@ -1250,10 +1267,15 @@ export async function runCurate(argv, io, t, deps = {}) {
       }
     }
 
-    // 3b. The meeting routine's lease.
+    // 3b. The meeting routine's lease. --check is a diagnostic with no side
+    // effect (ruling R18): it says what the lease is and never waits.
     onStep('lease');
-    const leaseExit = await waitForLease();
-    if (leaseExit !== null) return leaseExit;
+    if (parsed.check) {
+      io.stdout.write(`${t('curate.check_lease', { state: readLease(root, { env, now: new Date() }).state })}\n`);
+    } else {
+      const leaseExit = await waitForLease();
+      if (leaseExit !== null) return leaseExit;
+    }
 
     // 4. The network.
     onStep('network');
@@ -1293,7 +1315,8 @@ export async function runCurate(argv, io, t, deps = {}) {
     // onto what it merged. The configuration is the working tree's, unsynced;
     // one that cannot be loaded skips this, and step 6 says why. Whatever is
     // still queued afterwards stops the round before its model: a record
-    // waiting to land is never captured twice.
+    // waiting to land is never captured twice. --check lands nothing and
+    // asks gh nothing (ruling R18): it says what the queue holds.
     onStep('landing');
     let local = null;
     try {
@@ -1301,7 +1324,11 @@ export async function runCurate(argv, io, t, deps = {}) {
     } catch {
       // step 6 says why, from the synced configuration
     }
-    if (local?.git?.auto_merge === true) {
+    if (local?.git?.auto_merge === true && parsed.check) {
+      const queue = readQueue(root, env);
+      const branches = queue.entries.map((e) => e.branch);
+      io.stdout.write(`${t('curate.check_queue', { state: queue.state, count: branches.length, branches: branches.length > 0 ? branches : '-' })}\n`);
+    } else if (local?.git?.auto_merge === true) {
       const { summary, held } = await landingPass(root, local, env, deps.landingDeps, log);
       run.landing.start = summary;
       log('landing', summary);
@@ -1982,16 +2009,17 @@ export async function runCurate(argv, io, t, deps = {}) {
     run.leftovers = dirtyPaths(root, { env });
 
     // 15b. The queue again, the round's own pull request included, now that
-    // the model is done. What stays queued is said once, as a notice, when
-    // the kept set changed since the last round's; it never changes the exit
-    // (the next round's step 4c stops on it).
+    // the model is done. What stays queued for a reason a person must act on
+    // is a notice, once per change (ruling R19); a wait is retried by the next
+    // run unsaid. It never changes the exit (the next round's step 4c stops on it).
     onStep('land');
     if (config.git?.auto_merge === true) {
       const { summary } = await landingPass(root, config, env, deps.landingDeps, log);
       run.landing.end = summary;
       log('land', summary);
-      if (keptKey(summary.kept) !== keptKey(previousRun?.landing?.end?.kept)) {
-        for (const k of summary.kept) notices.push(t('curate.notice_landing_kept', { branch: k.branch, reason: k.reason }));
+      const acting = summary.kept.filter((k) => !WAIT_REASONS.has(k.reason));
+      if (actionKey({ kept: acting }) !== lastActionKey(previousRun)) {
+        for (const k of acting) notices.push(t('curate.notice_landing_kept', { branch: k.branch, reason: k.reason }));
       }
     }
 
@@ -2190,8 +2218,8 @@ function notify(machine, env, log, text) {
 // `notices` are the round's other notifications (a best-effort connector
 // source whose state changed, a pull request kept in the landing queue),
 // sent whatever the exit, one each. `previous` is the last round's record:
-// a queue that stops this round exactly as it stopped that one (same
-// branches, same reasons) is not notified again.
+// a queue that stops this round with nothing new for a person to act on
+// (lastActionKey) is not notified again.
 function finishRound({ run, io, log, stateDir, machine, env, started, lock, writeLastRun, check, notices = [], previous = null }) {
   run.durationMs = Date.now() - started;
   pruneLogs(stateDir, machine);
@@ -2220,8 +2248,11 @@ function finishRound({ run, io, log, stateDir, machine, env, started, lock, writ
   }
   log('exit', { exit, reasonCode: run.reasonCode, reason: run.reason, check });
   if (lock !== null) lock.release();
-  const samePending = run.reasonCode === 'landing_pending' && previous?.reasonCode === 'landing_pending' && previous.reason === run.reason;
-  if (exit !== EXIT.OK && !samePending) notify(machine, env, log, run.reason ?? String(exit));
+  // A queue stops every round it holds, but is notified only for what a
+  // person must act on, once per change (ruling R19).
+  const acting = run.reasonCode === 'landing_pending' ? actionKey(run.landing.start) : null;
+  const quiet = acting !== null && (acting === '' || acting === lastActionKey(previous));
+  if (exit !== EXIT.OK && !quiet) notify(machine, env, log, run.reason ?? String(exit));
   for (const text of notices) {
     log('notify_state', { text });
     notify(machine, env, log, text);

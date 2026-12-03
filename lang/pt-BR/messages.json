@@ -1183,6 +1183,8 @@
   "curate.check_source": "Fonte {source}: {kept} arquivo(s) na janela",
   "curate.check_argv": "Comando: {bin} {argv}",
   "curate.check_prompt": "Prompt: {chars} caracteres, {bytes} bytes",
+  "curate.check_lease": "Reserva da rotina de reuniões: {state} (uma rodada de verdade só espera por ela, com a trava liberada, enquanto estiver fresca)",
+  "curate.check_queue": "Fila de pouso: {state}, {count} na fila ({branches}); uma rodada de verdade tenta mergeá-los primeiro e não inicia o modelo enquanto algum continuar lá",
   "curate.cost_cap": "Teto de custo: {usd} USD por rodada ({setting})",
   "curate.cost_cap_default": "Teto de custo: {usd} USD por rodada, o padrão, porque {setting} não está definido (null roda sem teto)",
   "curate.cost_cap_none": "Teto de custo: nenhum, {setting} é null (sem --max-budget-usd)",

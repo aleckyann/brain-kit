@@ -1183,6 +1183,8 @@
   "curate.check_source": "Source {source}: {kept} file(s) in the window",
   "curate.check_argv": "Command: {bin} {argv}",
   "curate.check_prompt": "Prompt: {chars} characters, {bytes} bytes",
+  "curate.check_lease": "Meeting routine lease: {state} (a real round waits for it, with the lock released, only while it is fresh)",
+  "curate.check_queue": "Landing queue: {state}, {count} queued ({branches}); a real round lands them first and does not start its model while any stays",
   "curate.cost_cap": "Cost cap: {usd} USD per round ({setting})",
   "curate.cost_cap_default": "Cost cap: {usd} USD per round, the default, since {setting} is not set (null runs with no cap)",
   "curate.cost_cap_none": "Cost cap: none, {setting} is null (no --max-budget-usd)",

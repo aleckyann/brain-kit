@@ -2,16 +2,18 @@
 // routine's lease (spec part B): the round lands what is queued before it
 // syncs, never starts its model while the queue still holds anything, lands
 // again after its model, and waits with the lock released while a routine's
-// lease is fresh. Run in this process, against test/helpers/curate-world.mjs
-// with `autoMerge` (a fake gh scripted per branch, the bare remote on this
-// machine), so a test can hand the round its waits and watch its steps.
+// lease is fresh. A queue is notified only for what a person must act on,
+// once (ruling R19), and --check neither waits nor lands (ruling R18). Run in
+// this process, against test/helpers/curate-world.mjs with `autoMerge` (a
+// fake gh scripted per branch, the bare remote on this machine), so a test
+// can hand the round its waits and watch its steps.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runCurate } from '../src/commands/curate.mjs';
 import { acquireLock } from '../src/guards/lock.mjs';
-import { LEASE_TTL_MS, leasePath, removeLease, writeLease } from '../src/intraday/lease.mjs';
+import { LEASE_TTL_MS, leasePath, readLease, removeLease, writeLease } from '../src/intraday/lease.mjs';
 import { queuePath, readLanded, readQueue } from '../src/landing/queue.mjs';
 import { createTranslator } from '../src/lang.mjs';
 import { EXIT } from '../src/exit-codes.mjs';
@@ -24,12 +26,12 @@ const MERGE = { status: 0, stderr: '' };
 const merged = (commit) => green(commit, { state: 'MERGED', mergeable: 'UNKNOWN' });
 const red = (commit) => green(commit, { statusCheckRollup: [{ __typename: 'CheckRun', name: 'validate', status: 'COMPLETED', conclusion: 'FAILURE' }] });
 
-async function curateInProcess(w, deps = {}) {
+async function curateInProcess(w, deps = {}, args = []) {
   assert.equal(w.machine.claude_bin, FAKE, 'this test must run the fake claude, never the real one');
   const out = [];
   const err = [];
   const io = { stdout: { write: (s) => out.push(s) }, stderr: { write: (s) => err.push(s) } };
-  const status = await runCurate([], io, t, { env: w.env, cwd: w.vault, networkIntervalMs: 10, ...deps });
+  const status = await runCurate(args, io, t, { env: w.env, cwd: w.vault, networkIntervalMs: 10, ...deps });
   return { status, stdout: out.join(''), stderr: err.join('') };
 }
 
@@ -37,6 +39,15 @@ const ghVerb = (w, verb) => w.ghCalls().filter((call) => call.args[0] === 'pr' &
 const modelRan = (w) => existsSync(w.files.stdinFile);
 const synced = (w) => existsSync(join(w.vault, '.git', 'FETCH_HEAD'));
 const queued = (w) => readQueue(w.vault, w.env);
+// A landing that gives up on a wait at once, so a slow CI costs no time.
+const NO_WAIT = { landingDeps: { now: () => 0, sleep: async () => {}, maxWaitMs: 0 } };
+const slow = (commit) => green(commit, { statusCheckRollup: [{ __typename: 'CheckRun', name: 'validate', status: 'IN_PROGRESS', conclusion: '' }] });
+// A round that writes one note and proposes it, and the step hook that
+// scripts gh for the pull request it opened, once its model is done.
+const proposing = (w) => w.scenario({ actions: [{ write: { path: 'notes/meeting.md', content: note('Meeting') } }, w.proposeAction('notes/meeting.md')] });
+const answerOwn = (w, views) => (step) => {
+  if (step === 'land') for (const entry of queued(w).entries) w.landSpec({ [entry.branch]: { views: views(entry.commit), merge: MERGE } });
+};
 
 test('a queued green pull request is merged before sync and the round syncs onto it', async () => {
   const w = makeCurateWorld({ autoMerge: true });
@@ -92,16 +103,11 @@ test('the same landing_pending twice in a row notifies once', async () => {
 
 test('the round\'s own pull request is landed at the end when green', async () => {
   const w = makeCurateWorld({ autoMerge: true });
-  w.scenario({ actions: [{ write: { path: 'notes/meeting.md', content: note('Meeting') } }, w.proposeAction('notes/meeting.md')] });
+  proposing(w);
   const steps = [];
-  const r = await curateInProcess(w, {
-    onStep: (step) => {
-      steps.push(step);
-      if (step !== 'land') return;
-      // GitHub, once CI passed on the pull request the round just opened.
-      for (const entry of queued(w).entries) w.landSpec({ [entry.branch]: { views: [green(entry.commit), merged(entry.commit)], merge: MERGE } });
-    },
-  });
+  // GitHub, once CI passed on the pull request the round just opened.
+  const answer = answerOwn(w, (c) => [green(c), merged(c)]);
+  const r = await curateInProcess(w, { onStep: (step) => { steps.push(step); answer(step); } });
   assert.equal(r.status, EXIT.OK, r.stderr);
   const last = w.lastRun();
   assert.equal(last.reasonCode, 'proposed');
@@ -113,23 +119,61 @@ test('the round\'s own pull request is landed at the end when green', async () =
   assert.deepEqual(w.notifications(), []);
 });
 
-test('a pull request still waiting at the end becomes a notice and leaves the exit alone', async () => {
+test('the round\'s own pull request still waiting for its checks at the end is not notified, and leaves the exit alone', async () => {
   const w = makeCurateWorld({ autoMerge: true });
-  w.scenario({ actions: [{ write: { path: 'notes/meeting.md', content: note('Meeting') } }, w.proposeAction('notes/meeting.md')] });
-  const r = await curateInProcess(w, {
-    landingDeps: { now: () => 0, sleep: async () => {}, maxWaitMs: 0 },
-    onStep: (step) => {
-      if (step !== 'land') return;
-      for (const entry of queued(w).entries) w.landSpec({ [entry.branch]: { views: [green(entry.commit, { statusCheckRollup: [] })], merge: MERGE } });
-    },
-  });
+  proposing(w);
+  const r = await curateInProcess(w, { ...NO_WAIT, onStep: answerOwn(w, (c) => [green(c, { statusCheckRollup: [] })]) });
   assert.equal(r.status, EXIT.OK, r.stderr);
   const last = w.lastRun();
   assert.deepEqual(last.landing.end.kept, [{ branch: last.proposed.branch, reason: 'checks_missing' }]);
-  const said = w.notifications().map((call) => call.at(-1));
-  assert.equal(said.length, 1);
-  assert.ok(said[0].includes(last.proposed.branch) && said[0].includes('checks_missing'), said[0]);
+  assert.deepEqual(w.notifications(), [], 'the next run retries a wait');
   assert.deepEqual(w.watermark(), { transcripts: last.window.days.at(-1) }, 'the mark still moves');
+});
+
+test('the round\'s own pull request red at the end is one notice, and the next round it stops is not notified again', async () => {
+  const w = makeCurateWorld({ autoMerge: true });
+  proposing(w);
+  const r = await curateInProcess(w, { onStep: answerOwn(w, (c) => [red(c)]) });
+  assert.equal(r.status, EXIT.OK, r.stderr);
+  const { branch } = w.lastRun().proposed;
+  assert.deepEqual(w.notifications().map((call) => call.at(-1)), [t('curate.notice_landing_kept', { branch, reason: 'checks_failed' })]);
+  const next = await curateInProcess(w);
+  assert.equal(next.status, EXIT.TEMPFAIL, next.stderr);
+  assert.equal(w.lastRun().reasonCode, 'landing_pending');
+  assert.equal(w.notifications().length, 1, 'said at the end of the last round already');
+});
+
+test('a queue held by a pull request with slow CI stops the round unsaid; once red, it is said once', async () => {
+  const w = makeCurateWorld({ autoMerge: true });
+  const commit = w.queuePr('bot/slow');
+  w.landSpec({ 'bot/slow': { views: [slow(commit)], merge: MERGE } });
+  const r = await curateInProcess(w, NO_WAIT);
+  assert.equal(r.status, EXIT.TEMPFAIL, r.stderr);
+  assert.equal(w.lastRun().reasonCode, 'landing_pending');
+  assert.match(w.lastRun().reason, /bot\/slow \(checks_pending\)/);
+  assert.equal(modelRan(w), false, 'fail-closed all the same');
+  assert.deepEqual(w.notifications(), [], 'the next run retries a wait');
+  w.landSpec({ 'bot/slow': { views: [red(commit)], merge: MERGE } });
+  for (let i = 0; i < 2; i += 1) assert.equal((await curateInProcess(w, NO_WAIT)).status, EXIT.TEMPFAIL);
+  assert.match(w.lastRun().reason, /bot\/slow \(checks_failed\)/);
+  assert.deepEqual(w.notifications().map((call) => call.at(-1)), [w.lastRun().reason]);
+});
+
+test('--check neither waits for a fresh lease nor lands: it says what the lease and the queue are', async () => {
+  const w = makeCurateWorld({ autoMerge: true });
+  const commit = w.queuePr('bot/green');
+  w.landSpec({ 'bot/green': { views: [green(commit), merged(commit)], merge: MERGE } });
+  writeLease(w.vault, { env: w.env });
+  const started = Date.now();
+  const r = await curateInProcess(w, { leasePollMs: 60000 }, ['--check']);
+  assert.equal(r.status, EXIT.OK, r.stderr);
+  assert.ok(Date.now() - started < 30000, 'it did not wait');
+  assert.deepEqual(w.ghCalls(), [], 'no landing view, no merge');
+  assert.deepEqual(queued(w).entries.map((e) => e.branch), ['bot/green'], 'the queue is as it was');
+  assert.equal(readLease(w.vault, { env: w.env }).state, 'fresh', 'the lease is as it was');
+  assert.match(r.stdout, /Meeting routine lease: fresh/);
+  assert.match(r.stdout, /Landing queue: ok, 1 queued \(bot\/green\)/);
+  assert.doesNotMatch(w.logText(), /lease_wait/);
 });
 
 test('a fresh lease makes the round wait with the lock released, then run', async () => {
@@ -239,4 +283,5 @@ test('an unreadable queue stops the round with landing_pending', async () => {
   assert.equal(modelRan(w), false);
   assert.equal(synced(w), false);
   assert.deepEqual(w.ghCalls(), []);
+  assert.deepEqual(w.notifications().map((call) => call.at(-1)), [last.reason], 'a person must act on it');
 });
