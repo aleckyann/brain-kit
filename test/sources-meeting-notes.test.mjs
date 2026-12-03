@@ -245,6 +245,8 @@ test('the meeting-notes block carries the marker rule', () => {
     assert.ok(line.includes('`evento:<'), `${lang}: the marker, as the routine writes it`);
     // R38: the round writes it on its own distillation, so the routine finds it too.
     assert.ok(line.includes(lang === 'en' ? 'always write `evento:<calendar_event_id>`' : 'escreva sempre `evento:<calendar_event_id>`'), `${lang}: written always`);
+    // The follow-up of 03/12/2026: one id is never matched as the prefix of another.
+    assert.ok(line.includes(lang === 'en' ? 'count a match only when a space or the end of the line comes right after it' : 'só conte um achado quando logo depois dele vier um espaço ou o fim da linha'), `${lang}: the token's end`);
     assert.ok(!planFor({ enabled: false }, lang).promptBlock.includes(line), `${lang}: not in a block that is off`);
   }
 });

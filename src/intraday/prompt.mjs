@@ -12,9 +12,10 @@
 //      daily round and the next routine runs out while the session works,
 //      until `land --intraday` removes it or it expires;
 //   3. the landing (spec part C) under the rules at the default branch's tip:
-//      the routine never runs without auto-merge there (ruling R27,
-//      auto_merge_off), and whatever is still queued afterwards stops the run
-//      (landing_pending), so a capture waiting to land is never captured twice;
+//      the routine never runs without auto-merge there, a valid configuration
+//      that is the owner's brake (ruling R43, auto_merge_off), and whatever is
+//      still queued afterwards stops the run (landing_pending), so a capture
+//      waiting to land is never captured twice;
 //   4. the kit's worktree `intraday` at the default branch's fetched tip
 //      (spec part B; worktree_failed);
 //   5. the instructions, from the worktree's configuration and overlay, the

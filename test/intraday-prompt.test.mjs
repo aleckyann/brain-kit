@@ -461,6 +461,8 @@ const PACK_TOKENS = {
       '`no_transcript: true`', '{{auto_merge_paths}}',
       // R38: the routine looks for the daily round's capture of the same event too.
       'search the log\'s raw text for `evento:<calendar_event_id>` too',
+      // The follow-up of 03/12/2026: one id is never matched as the prefix of another.
+      'count a match only when a space or the end of the line comes right after it',
       // L1: partial covers any meeting left for later.
       'a meeting with no summary yet, or a listing that said `truncated: true`',
     ],
@@ -475,6 +477,7 @@ const PACK_TOKENS = {
       '- `partial`: ', 'cujas ferramentas também incluem uma terminada em `follow_meeting_transcript`', 'como texto fixo e não como padrão',
       '`no_transcript: true`', 'a primeira página não é o resultado inteiro', '{{auto_merge_paths}}',
       'procure também `evento:<calendar_event_id>` no texto cru do log',
+      'só conte um achado quando logo depois dele vier um espaço ou o fim da linha',
       'uma reunião ainda sem resumo ou uma listagem que disse `truncated: true`',
     ],
     not: ['encerre a rodada com o resultado `nothing_new`', 'não é todas as páginas', 'como a curadoria diária do vault faz', 'e esta rodada termina com `partial`'],

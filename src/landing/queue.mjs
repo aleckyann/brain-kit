@@ -52,7 +52,7 @@ export function readQueue(root, env = process.env) {
 // Whether a landing has anything to look at: an entry, or a queue that cannot
 // be read, which is never taken for an empty one. Nothing there: the daily round
 // reads no rules and fetches nothing (ruling R20b); `prompt intraday` reads the
-// rules at the tip on every run anyway (ruling R27).
+// rules at the tip on every run anyway, where auto-merge off is its brake (ruling R43).
 export function holdsAnything(queue) {
   return queue.state === 'invalid' || queue.state === 'unreadable' || queue.entries.length > 0;
 }

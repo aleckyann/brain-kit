@@ -10,7 +10,8 @@ const INSTRUCTION_FILES = new Set(['claude.md', 'claude.local.md', 'agents.md', 
 
 // The reasons a pull request is kept only until the next run tries again: the
 // three a verdict waits on, and `deadline`, land.mjs's own for an entry its
-// deadline did not reach. Nobody is told about these (ruling R19).
+// deadline did not reach. A person is told about one only once the same branch
+// and reason have been seen for two hours (ruling R42, dueNotices in ./queue.mjs).
 export const WAIT_REASONS = Object.freeze(['mergeable_unknown', 'checks_pending', 'checks_missing', 'deadline']);
 
 // GitHub reports paths with `/`, case-sensitive; compared exactly, never normalized.
