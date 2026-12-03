@@ -243,6 +243,8 @@ test('the meeting-notes block carries the marker rule', () => {
     const line = createTranslator(lang)('sources.meeting_notes.marker');
     assert.ok(planFor({}, lang).promptBlock.split('\n').includes(line), lang);
     assert.ok(line.includes('`evento:<'), `${lang}: the marker, as the routine writes it`);
+    // R38: the round writes it on its own distillation, so the routine finds it too.
+    assert.ok(line.includes(lang === 'en' ? 'always write `evento:<calendar_event_id>`' : 'escreva sempre `evento:<calendar_event_id>`'), `${lang}: written always`);
     assert.ok(!planFor({ enabled: false }, lang).promptBlock.includes(line), `${lang}: not in a block that is off`);
   }
 });

@@ -16,8 +16,8 @@ export function readIntradayRun(stateDir) {
   }
 }
 
-// Only these move lastGoodAt, where the next window starts: failed and partial (a run the cap of
-// max_meetings cut short, ruling R31) keep it, so the meetings left behind stay inside the window.
+// Only these move lastGoodAt, where the next window starts: failed and partial (a run that left an
+// ended meeting for later, rulings R31 and L1) keep it, so the meetings left behind stay inside the window.
 const GOOD = ['captured', 'nothing_new'];
 
 // A rules problem the next run fixes by itself (the fetch failed) waits like a pending check.

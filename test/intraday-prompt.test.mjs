@@ -459,8 +459,12 @@ const PACK_TOKENS = {
       'give each `sources` entry an id and put a footnote with that id on every claim', 'put it at the end of that list, before the next top-level key',
       '- `partial`: ', 'whose tools also include one ending in `follow_meeting_transcript`', 'as a fixed string and not as a pattern',
       '`no_transcript: true`', '{{auto_merge_paths}}',
+      // R38: the routine looks for the daily round's capture of the same event too.
+      'search the log\'s raw text for `evento:<calendar_event_id>` too',
+      // L1: partial covers any meeting left for later.
+      'a meeting with no summary yet, or a listing that said `truncated: true`',
     ],
-    not: ['close the run with outcome `nothing_new`', 'as the vault\'s daily curation does'],
+    not: ['close the run with outcome `nothing_new`', 'as the vault\'s daily curation does', 'and this run closes with `partial`'],
   },
   'pt-BR': {
     has: [
@@ -470,8 +474,10 @@ const PACK_TOKENS = {
       'dê um id a cada entrada de `sources` e ponha uma nota de rodapé com esse id em cada afirmação', 'ponha o item no fim dessa lista, antes da próxima chave de primeiro nível',
       '- `partial`: ', 'cujas ferramentas também incluem uma terminada em `follow_meeting_transcript`', 'como texto fixo e não como padrão',
       '`no_transcript: true`', 'a primeira página não é o resultado inteiro', '{{auto_merge_paths}}',
+      'procure também `evento:<calendar_event_id>` no texto cru do log',
+      'uma reunião ainda sem resumo ou uma listagem que disse `truncated: true`',
     ],
-    not: ['encerre a rodada com o resultado `nothing_new`', 'não é todas as páginas', 'como a curadoria diária do vault faz'],
+    not: ['encerre a rodada com o resultado `nothing_new`', 'não é todas as páginas', 'como a curadoria diária do vault faz', 'e esta rodada termina com `partial`'],
   },
 };
 

@@ -382,11 +382,14 @@ ends with the outcome `connector_missing`, which `doctor --only intraday` shows.
 Meetings of the days before `intraday.start_day` are not read; the Gemini meeting notes
 above keep bringing those in. Each capture of the routine carries a marker line,
 `claude-meetings:<project_uuid>@<last_meeting_at>` and, when there is one, the calendar
-event's `evento:<id>`; the routine searches the log for it before writing, so a meeting is
-never captured twice. The daily round reads it too: the meeting-notes block of its prompt
-(`sources.meeting_notes.marker`, which reaches any curate prompt or overlay through
-`{{parameters}}`) tells it to search the log's raw text for `evento:<id>` before distilling a
-Gemini note, and to record only what the existing capture lacks.
+event's `evento:<id>`; the routine searches the log for both before writing, so a meeting is
+never captured twice. The daily round uses the same `evento:<id>` in both directions: the
+meeting-notes block of its prompt (`sources.meeting_notes.marker`, which reaches any curate
+prompt or overlay through `{{parameters}}`) tells it to write `evento:<id>` on the first line
+of every distillation of a note tied to a calendar event it lists, and to search the log's
+raw text for `evento:<id>` before distilling one. Whichever reads the meeting first, the
+other records only what that capture lacks, under its own marker, or one line saying it adds
+nothing.
 
 ## Privacy
 

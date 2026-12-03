@@ -849,7 +849,8 @@ obeys by ending without changing anything. The session lists the meetings that e
 the window (from the earlier of yesterday and the last good run, at most seven days back,
 never before `start_day`), writes a capture for each one not yet in the log, marked with
 `claude-meetings:<project_uuid>@<last_meeting_at>` and, when there is one, the calendar
-event's `evento:<id>`, and proposes once. It always ends with
+event's `evento:<id>` (a meeting whose `evento:<id>` the daily round already wrote, from its
+meeting note, gets only what that capture lacks), and proposes once. It always ends with
 `brain-kit land --vault "<vault>" --intraday --outcome <o>`, which lands the queue, removes
 the lease and writes `last-run-intraday.json` in the state directory (never `last-run.json`,
 the watermark or `incidents.jsonl`). The outcomes:
@@ -858,7 +859,7 @@ the watermark or `incidents.jsonl`). The outcomes:
 |---|---|
 | `captured` | meetings were recorded; moves `lastGoodAt`, where the next window starts |
 | `nothing_new` | nothing to record; moves `lastGoodAt` |
-| `partial` | ended meetings were left unopened because of `max_meetings`: recorded, does not move `lastGoodAt`, no notification |
+| `partial` | an ended meeting was left for a later run (the `max_meetings` cap, no summary yet, a truncated listing): recorded, does not move `lastGoodAt`, no notification |
 | `connector_missing` | the session had no Claude Meetings tools; notified once per condition |
 | `failed` | the session could not finish; keeps `lastGoodAt` |
 
