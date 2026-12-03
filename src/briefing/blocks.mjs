@@ -52,6 +52,7 @@ export const BLOCKS = Object.freeze({
   upcoming: 'fact',
   undated: 'fact',
   open_prs: 'fact',
+  landed: 'fact',
   stale: 'fact',
   questions: 'fact',
   blind_spots: 'judgement',
@@ -465,6 +466,18 @@ export function strategyDoc(config, root) {
   return { found: false, reason: 'no_match', index: checked.path, contains };
 }
 
+function landedBlock(landed, { t }) {
+  if (landed.problem !== null) return [t('briefing.landed_problem', { problem: landed.problem }), ...landedLines(landed, t)];
+  return landedLines(landed, t);
+}
+
+function landedLines(landed, t) {
+  const merged = landed.records.length > 0
+    ? landed.records.map((r) => t('briefing.landed_item', { number: r.number, title: r.title, url: r.url }))
+    : [t('briefing.landed_none')];
+  return [...merged, ...landed.pending.map((branch) => t('briefing.landed_pending', { branch }))];
+}
+
 function blindSpotsBlock(readList, log, { t }) {
   const paths = readList.length > 0 ? codeList(readList) : [t('briefing.none_listed')];
   const logPath = codeList([log])[0];
@@ -523,6 +536,7 @@ function titleOf(t, block) {
     case 'upcoming': return t('briefing.title_upcoming');
     case 'undated': return t('briefing.title_undated');
     case 'open_prs': return t('briefing.title_open_prs');
+    case 'landed': return t('briefing.title_landed');
     case 'stale': return t('briefing.title_stale');
     case 'questions': return t('briefing.title_questions');
     case 'blind_spots': return t('briefing.title_blind_spots');
@@ -577,6 +591,7 @@ export function renderBlocks({ blocks, problems, facts, config, root, t, kit, lo
       case 'upcoming':
       case 'undated': lines = pendingBlock(block.id, facts, { t, split, firstPending, firstTitle, mark }); break;
       case 'open_prs': lines = renderPullRequests(facts, t); break;
+      case 'landed': lines = landedBlock(facts.landed, { t }); break;
       case 'stale': lines = renderStale(facts, t, { mark }); break;
       case 'questions': lines = questionsBlock(facts, { t, kit, selection: selection ?? selectQuestions(facts.questions, maxQuestions), maxQuestions }); break;
       case 'blind_spots': lines = blindSpotsBlock(readList, log, { t }); break;

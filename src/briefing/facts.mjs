@@ -32,6 +32,7 @@ import { join } from 'node:path';
 import { pathEntries } from '../platform.mjs';
 import { run as runCommand } from '../exec.mjs';
 import { STATE_FILES } from '../state.mjs';
+import { readLanded, readQueue as readLandingQueue } from '../landing/queue.mjs';
 import { openIncidents, readIncidents } from '../incidents.mjs';
 import { walkVault as realWalkVault } from '../vault.mjs';
 import { listPublishable as realListPublishable, noteFileSet } from '../file-set.mjs';
@@ -201,6 +202,32 @@ function incidentFacts(stateDir, now, tz) {
     .filter(isPlainObject)
     .map((repair) => ({ atHuman: shortInstant(line.at, tz), kind: String(repair.kind ?? '-'), detail: repairDetail(repair) })));
   return { open: [...groups.values()], repairs, corrupt, problem: problem === null ? null : withoutPaths(problem) };
+}
+
+// What the kit merged since the previous briefing (the cursor `prompt
+// briefing` writes; the last 24 hours the first time) and the branches the
+// landing queue still holds. Never throws: a log that cannot be read is a
+// `problem` code, and a corrupt line is counted into one.
+export function landedFacts({ root, stateDir, now, env }) {
+  let since = new Date(now.getTime() - DAY_MS);
+  try {
+    const cursor = Date.parse(JSON.parse(readFileSync(join(stateDir, STATE_FILES.BRIEFING_CURSOR), 'utf8')).landedUntil);
+    if (!Number.isNaN(cursor)) since = new Date(cursor);
+  } catch {
+    // No cursor, or one that is not readable: the last 24 hours.
+  }
+  let records = [];
+  let problem = null;
+  try {
+    const landed = readLanded(root, { env, since });
+    records = landed.records;
+    if (landed.corrupt > 0) problem = `corrupt_lines:${landed.corrupt}`;
+  } catch (error) {
+    problem = `unreadable:${typeof error.code === 'string' ? error.code : 'error'}`;
+  }
+  const queue = readLandingQueue(root, env);
+  if (problem === null && (queue.state === 'invalid' || queue.state === 'unreadable')) problem = `queue_${queue.state}`;
+  return { since: since.toISOString(), records, pending: queue.entries.map((entry) => entry.branch), problem };
 }
 
 // Each source a round reads (curate's own active list), with its watermark
@@ -401,5 +428,6 @@ export function briefingFacts({ root, config, machine = null, stateDir, now = ne
     questions: questionFacts(stateDir, config, today, env),
     incidents: incidentFacts(stateDir, now, tz),
     marks: markFacts(stateDir, today, config),
+    landed: landedFacts({ root, stateDir, now, env }),
   };
 }

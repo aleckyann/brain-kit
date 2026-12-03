@@ -1,0 +1,108 @@
+// The `landed` briefing block: what the kit merged since the previous
+// briefing, what it still holds, and the cursor `prompt briefing` writes.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { landedFacts } from '../src/briefing/facts.mjs';
+import { appendLanded, enqueue, landedLogPath } from '../src/landing/queue.mjs';
+import { briefingBlocks, renderBlocks } from '../src/briefing/blocks.mjs';
+import { createTranslator } from '../src/lang.mjs';
+import { runPrompt } from '../src/commands/prompt.mjs';
+import { loadConfig } from '../src/config.mjs';
+import { KIT_ROOT } from '../src/version.mjs';
+
+const NOW = new Date('2026-12-02T12:00:00Z');
+const ENV = { ...process.env };
+
+function repo() {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'bk-landed-')));
+  const git = (...args) => assert.equal(spawnSync('git', args, { cwd: dir, encoding: 'utf8' }).status, 0);
+  git('init', '-q', '-b', 'main');
+  git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'init');
+  const state = join(dir, 'state');
+  mkdirSync(state);
+  return { dir, state };
+}
+
+const rec = (number, at, extra = {}) => ({ at, number, title: `curation ${number}`, url: `https://example.invalid/pr/${number}`, branch: `curador/${number}`, commit: 'b'.repeat(40), ...extra });
+const facts = ({ dir, state }) => landedFacts({ root: dir, stateDir: state, now: NOW, env: ENV });
+
+test('landed lists the landed log since the cursor', () => {
+  const r = repo();
+  appendLanded(r.dir, rec(1, '2026-12-01T08:00:00.000Z'));
+  appendLanded(r.dir, rec(2, '2026-12-02T08:00:00.000Z'));
+  writeFileSync(join(r.state, 'briefing-cursor.json'), JSON.stringify({ landedUntil: '2026-12-01T20:00:00.000Z' }));
+  const got = facts(r);
+  assert.equal(got.since, '2026-12-01T20:00:00.000Z');
+  assert.deepEqual(got.records.map((x) => x.number), [2]);
+  assert.equal(got.problem, null);
+});
+
+test('landed with no cursor looks back 24 hours, and with nothing landed says none', () => {
+  const r = repo();
+  appendLanded(r.dir, rec(1, '2026-11-30T08:00:00.000Z'));
+  const got = facts(r);
+  assert.equal(got.since, '2026-12-01T12:00:00.000Z');
+  assert.deepEqual(got.records, []);
+  for (const lang of ['en', 'pt-BR']) {
+    const config = JSON.parse(readFileSync(join(KIT_ROOT, 'lang', lang, 'config.defaults.json'), 'utf8'));
+    config.lang = lang;
+    const { blocks, problems } = briefingBlocks({ ...config, briefing: { ...config.briefing, blocks: ['landed'] } }, r.dir);
+    const t = createTranslator(lang);
+    const text = renderBlocks({ blocks, problems, facts: { landed: got, pending: { overdue: [], today: [], upcoming: [], undated: [], problems: [] } }, config, root: r.dir, t, kit: 'kit', log: 'log.md' });
+    assert.ok(text.includes(t('briefing.landed_none')), lang);
+  }
+});
+
+test('landed names the branches the queue still holds', () => {
+  const r = repo();
+  enqueue(r.dir, { branch: 'curador/held', commit: 'c'.repeat(40), at: '2026-12-02T10:00:00.000Z', opened: true });
+  assert.deepEqual(facts(r).pending, ['curador/held']);
+});
+
+test('a corrupt landed log is said, not hidden', () => {
+  const r = repo();
+  appendLanded(r.dir, rec(1, '2026-12-02T08:00:00.000Z'));
+  appendFileSync(landedLogPath(r.dir, ENV), 'not json\n');
+  const got = facts(r);
+  assert.equal(got.records.length, 1);
+  assert.equal(got.problem, 'corrupt_lines:1');
+});
+
+test('landed never throws on an unreadable log', () => {
+  const r = repo();
+  appendLanded(r.dir, rec(1, '2026-12-02T08:00:00.000Z'));
+  chmodSync(landedLogPath(r.dir, ENV), 0o000);
+  const got = facts(r);
+  chmodSync(landedLogPath(r.dir, ENV), 0o600);
+  if (process.getuid?.() !== 0) assert.match(got.problem, /^unreadable:/);
+});
+
+test('prompt briefing writes the cursor and the next briefing starts after it', async () => {
+  const r = repo();
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'bk-landed-vault-')));
+  const vault = join(base, 'vault');
+  const env = { ...process.env, BRAIN_KIT_STATE_DIR: join(base, 'state'), HOME: join(base, 'home'), TZ: 'UTC' };
+  mkdirSync(join(base, 'home'));
+  const init = spawnSync(process.execPath, [join(KIT_ROOT, 'bin', 'brain-kit.mjs'), 'init', vault, '--yes', '--lang', 'en'], { encoding: 'utf8', env, cwd: base });
+  assert.equal(init.status, 0, init.stdout + init.stderr);
+  void r;
+  appendLanded(vault, rec(5, '2026-12-02T09:00:00.000Z'));
+  const run = async (now) => {
+    let out = '';
+    const io = { stdout: { write: (c) => { out += c; return true; } }, stderr: { write: () => true } };
+    await runPrompt(['briefing', '--vault', vault], io, createTranslator('en'), { cwd: base, env, now, facts: { findExecutable: () => null } });
+    return out;
+  };
+  const first = await run(NOW);
+  assert.ok(first.includes('curation 5'));
+  const cursor = JSON.parse(readFileSync(join(base, 'state', 'briefing-cursor.json'), 'utf8'));
+  assert.equal(cursor.landedUntil, NOW.toISOString());
+  assert.ok(existsSync(join(base, 'state', 'briefing-cursor.json')));
+  const second = await run(new Date('2026-12-03T12:00:00Z'));
+  assert.ok(!second.includes('curation 5'));
+  assert.ok(loadConfig(vault).briefing.blocks.includes('landed'));
+});

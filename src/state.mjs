@@ -48,6 +48,7 @@ export const STATE_FILES = Object.freeze({
   QUESTIONS_LOG: 'questions.log',
   DIGEST_DIR: 'digests',
   INCIDENTS: 'incidents.jsonl',
+  BRIEFING_CURSOR: 'briefing-cursor.json',
 });
 
 // A relative XDG_STATE_HOME is ignored, as the XDG Base Directory

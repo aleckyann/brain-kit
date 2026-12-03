@@ -72,7 +72,7 @@
 // at a scratch copy of the packs (to prove a missing body or an unknown
 // placeholder is actually caught) passes a different directory here,
 // never editing the real packs to do it.
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { EXIT } from '../exit-codes.mjs';
 import { KIT_ROOT } from '../version.mjs';
@@ -80,7 +80,7 @@ import { createTranslator, REFERENCE_LANG, resolveLang, SUPPORTED_LANGS } from '
 import { findVaultRoot } from '../vault.mjs';
 import { CONFIG_FILENAME, loadConfig, loadMachine, ConfigError, MACHINE_FILENAME } from '../config.mjs';
 import { kitCommand, kitCommandIn } from '../curate/tools.mjs';
-import { stateDirFor } from '../state.mjs';
+import { STATE_FILES, stateDirFor } from '../state.mjs';
 import { localDay } from '../guards/watermark.mjs';
 import { GuardError } from '../guards/location.mjs';
 import { briefingFacts, humanDay } from '../briefing/facts.mjs';
@@ -652,10 +652,12 @@ function runBriefing(io, { startDir, env, now, packsDir, deps }) {
   let text;
   let problems;
   let selection = null;
+  let landedUntil = null;
   try {
     const facts = briefingFacts({ root, config, machine, stateDir, now, env, deps: deps.facts ?? {} });
     const resolved = briefingBlocks(config, root);
     problems = resolved.problems;
+    if (facts.landed.problem === null && resolved.blocks.some((block) => block.id === 'landed')) landedUntil = now.toISOString();
     if (resolved.blocks.some((block) => block.id === 'questions')) selection = selectQuestions(facts.questions, briefingLimits(config).maxQuestions);
     const log = config.taxonomy?.log ?? defaultsFor(packsDir, lang).taxonomy.log;
     const blocksText = renderBlocks({ ...resolved, facts, config, root, t, kit: kitCommandIn(root), log, selection });
@@ -680,6 +682,16 @@ function runBriefing(io, { startDir, env, now, packsDir, deps }) {
         : `${typeof error.code === 'string' ? error.code : error.name}: ${firstLineOf(error.message)}`;
       io.stderr.write(`${t('prompt.briefing_mark_failed', { detail })}\n`);
       text = `${text.replace(/\n*$/, '')}\n\n${t('briefing.questions_not_recorded')}\n`;
+    }
+  }
+
+  // The cursor moves only when the landed block was shown and read whole.
+  if (landedUntil !== null) {
+    try {
+      mkdirSync(stateDir, { recursive: true });
+      writeFileSync(join(stateDir, STATE_FILES.BRIEFING_CURSOR), `${JSON.stringify({ landedUntil })}\n`);
+    } catch (error) {
+      io.stderr.write(`${t('prompt.briefing_mark_failed', { detail: typeof error.code === 'string' ? error.code : error.name })}\n`);
     }
   }
 

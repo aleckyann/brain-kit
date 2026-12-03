@@ -404,7 +404,7 @@
       "memoria/log.md#inteiro"
     ],
     "upcoming_days": 7,
-    "blocks": ["sources", "due", "upcoming", "undated", "open_prs", "stale", "blind_spots", "strategy", "questions"],
+    "blocks": ["sources", "due", "upcoming", "undated", "open_prs", "landed", "stale", "blind_spots", "strategy", "questions"],
     "pending": [
       { "file": "followups", "heading": "open_heading", "date_column": "Prazo", "what_column": "O que" },
       { "file": "promises", "heading": "active_heading", "date_column": "Condição / prazo", "what_column": "O que prometi" }
