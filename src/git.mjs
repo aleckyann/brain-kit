@@ -1065,3 +1065,16 @@ export function ignoredInTheWay(root, commits, { env = process.env } = {}) {
   });
   return inTheWay.map((path) => decodeBytes(Buffer.from(path, 'latin1'))).sort();
 }
+
+// What git, ssh and curl say when the remote's host cannot be reached at all
+// (a machine just back from sleep, name resolution not yet up): a failed
+// sync whose last line matches one is a lost network, a known cause the next
+// window retries, never a failure of the sync itself (07/10/2026).
+export const OFFLINE_PATTERNS = Object.freeze([
+  /Could not resolve hostname/,
+  /Could not resolve host/,
+  /Temporary failure in name resolution/,
+  /Name or service not known/,
+  /nodename nor servname provided/,
+  /Network is unreachable/,
+]);

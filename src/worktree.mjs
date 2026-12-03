@@ -4,11 +4,10 @@
 // discards whatever an earlier run left there. They sit outside every vault's
 // state dir, because machine registration counts any extra folder in there as
 // another vault's state (src/commands/machine.mjs).
-import { existsSync, mkdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { defaultBranch, defaultBranchUpstream, fetch, runGit } from './git.mjs';
+import { existsSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
+import { dirname, join, resolve, sep } from 'node:path';
+import { OFFLINE_PATTERNS, defaultBranch, defaultBranchUpstream, fetch, runGit } from './git.mjs';
 import { stateRootFor, vaultIdFor } from './state.mjs';
-import { OFFLINE_PATTERNS } from './commands/curate.mjs';
 
 const NAME = /^[a-z][a-z0-9-]*$/;
 
@@ -36,19 +35,45 @@ export function prepareKitWorktree(vaultRoot, name, { env = process.env } = {}) 
   }
   const tip = fetched.sha;
 
-  // A folder that still has its .git link is a live worktree; anything else
-  // (deleted by hand, half made) is pruned from the bookkeeping and re-added.
-  if (existsSync(join(path, '.git'))) {
+  // A live worktree is registered in this vault's common dir; anything else
+  // (deleted by hand, half made, registration pruned) is cleared and re-added.
+  if (isRegistered(vaultRoot, path, env)) {
     const reset = runGit(path, ['reset', '--hard', '--quiet', tip], { env });
-    if (reset.status !== 0) return gitFailure(reset);
-    const clean = runGit(path, ['clean', '-fdq'], { env });
-    if (clean.status !== 0) return gitFailure(clean);
-    return { ok: true, path, tip, created: false };
+    const clean = reset.status === 0 ? runGit(path, ['clean', '-ffdxq'], { env }) : reset;
+    if (clean.status === 0) return { ok: true, path, tip, created: false };
   }
+  const cleared = clearFolder(vaultRoot, path, env);
+  if (cleared !== null) return failure('git_failed', cleared);
   mkdirSync(dirname(path), { recursive: true });
   const prune = runGit(vaultRoot, ['worktree', 'prune'], { env });
   if (prune.status !== 0) return gitFailure(prune);
   const added = runGit(vaultRoot, ['worktree', 'add', '--detach', '--force', path, tip], { env });
   if (added.status !== 0) return gitFailure(added);
   return { ok: true, path, tip, created: true };
+}
+
+// True when `path` is a worktree of this very vault: its git dir sits under
+// this repository's common dir.
+function isRegistered(vaultRoot, path, env) {
+  if (!existsSync(join(path, '.git'))) return false;
+  const inside = runGit(path, ['rev-parse', '--absolute-git-dir'], { env });
+  const common = runGit(vaultRoot, ['rev-parse', '--path-format=absolute', '--git-common-dir'], { env });
+  if (inside.status !== 0 || common.status !== 0) return false;
+  return resolve(inside.stdout.trim()).startsWith(join(resolve(common.stdout.trim()), 'worktrees') + sep);
+}
+
+// Removes the folder at `path` only when it is strictly inside this vault's
+// worktrees root and neither is nor contains the vault root. Returns null on
+// success, else the reason nothing was deleted.
+export function clearFolder(vaultRoot, path, env = process.env) {
+  if (!existsSync(path)) return null;
+  const root = join(dirname(stateRootFor(env)), 'brain-kit-worktrees', vaultIdFor(vaultRoot));
+  const real = realpathSync(path);
+  const realRoot = existsSync(root) ? realpathSync(root) : resolve(root);
+  const vault = realpathSync(vaultRoot);
+  if (!real.startsWith(realRoot + sep) || real === vault || vault.startsWith(real + sep)) {
+    return `refusing to remove ${path}: not strictly inside ${root}`;
+  }
+  rmSync(real, { recursive: true, force: true });
+  return null;
 }

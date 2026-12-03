@@ -117,7 +117,7 @@ import { createTranslator, SUPPORTED_LANGS } from '../lang.mjs';
 import { findVaultRoot } from '../vault.mjs';
 import { ensureStateDir, stateDirFor, STATE_FILES, writePrivate } from '../state.mjs';
 import { appendIncident, incidentFor, pruneIncidents } from '../incidents.mjs';
-import { dirtyPaths } from '../git.mjs';
+import { dirtyPaths, OFFLINE_PATTERNS } from '../git.mjs';
 import { expandHome } from '../doctor/checks.mjs';
 import { acquireLock } from '../guards/lock.mjs';
 import { GuardError } from '../guards/location.mjs';
@@ -963,21 +963,6 @@ export function cleanupProposals(root, proposals, env) {
   const restored = restoreMatching(root, match, env);
   return { restored, changed: match.changed };
 }
-
-// ---------------------------------------------------------------- sync failures
-
-// What git, ssh and curl say when the remote's host cannot be reached at all
-// (a machine just back from sleep, name resolution not yet up): a failed
-// sync whose last line matches one is a lost network, a known cause the next
-// window retries, never a failure of the sync itself (07/10/2026).
-export const OFFLINE_PATTERNS = Object.freeze([
-  /Could not resolve hostname/,
-  /Could not resolve host/,
-  /Temporary failure in name resolution/,
-  /Name or service not known/,
-  /nodename nor servname provided/,
-  /Network is unreachable/,
-]);
 
 // ---------------------------------------------------------------- the command
 

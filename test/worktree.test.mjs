@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { kitWorktreePath, prepareKitWorktree } from '../src/worktree.mjs';
+import { clearFolder, kitWorktreePath, prepareKitWorktree } from '../src/worktree.mjs';
 import { git, CLEAN_ENV } from './helpers/git-repo.mjs';
 import { makeWorld, repoState } from './helpers/sync-world.mjs';
 import { stateRootFor, vaultIdFor } from '../src/state.mjs';
@@ -93,4 +93,48 @@ test('the main checkout keeps its branch and its dirty files', () => {
 test('a name outside the allowed alphabet is refused', () => {
   const w = world();
   assert.throws(() => kitWorktreePath(w.vault, '../x', w.env), TypeError);
+});
+
+test('a stale registration with the folder still present is repaired', () => {
+  const w = world();
+  const first = prepareKitWorktree(w.vault, 'curate', { env: w.env });
+  rmSync(join(w.vault, '.git', 'worktrees'), { recursive: true, force: true });
+  const second = prepareKitWorktree(w.vault, 'curate', { env: w.env });
+  assert.equal(second.ok, true, JSON.stringify(second));
+  assert.equal(second.path, first.path);
+  assert.equal(git(second.path, ['rev-parse', 'HEAD']).trim(), second.tip);
+});
+
+test('a non-empty plain directory at the worktree path is replaced', () => {
+  const w = world();
+  const path = kitWorktreePath(w.vault, 'curate', w.env);
+  mkdirSync(path, { recursive: true });
+  writeFileSync(join(path, 'half.txt'), 'half made\n');
+  const result = prepareKitWorktree(w.vault, 'curate', { env: w.env });
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(existsSync(join(path, 'half.txt')), false);
+  assert.equal(git(path, ['rev-parse', 'HEAD']).trim(), result.tip);
+});
+
+test('an ignored file left in the worktree is gone after the next use', () => {
+  const w = world();
+  const first = prepareKitWorktree(w.vault, 'curate', { env: w.env });
+  git(first.path, ['config', 'core.excludesFile', join(w.base, 'ignore')]);
+  writeFileSync(join(w.base, 'ignore'), 'out.log\n');
+  writeFileSync(join(first.path, 'out.log'), 'old output\n');
+  const second = prepareKitWorktree(w.vault, 'curate', { env: w.env });
+  assert.equal(second.ok, true, JSON.stringify(second));
+  assert.equal(existsSync(join(second.path, 'out.log')), false);
+});
+
+test('a folder outside the worktrees root, or holding the vault, is never removed', () => {
+  const w = world();
+  const outside = join(w.base, 'precious');
+  mkdirSync(outside);
+  writeFileSync(join(outside, 'keep.txt'), 'keep\n');
+  assert.match(clearFolder(w.vault, outside, w.env), /refusing/);
+  assert.match(clearFolder(w.vault, w.base, w.env), /refusing/);
+  assert.match(clearFolder(w.vault, w.vault, w.env), /refusing/);
+  assert.equal(existsSync(join(outside, 'keep.txt')), true);
+  assert.equal(existsSync(join(w.vault, 'index.md')), true);
 });
