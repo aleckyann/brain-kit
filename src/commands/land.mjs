@@ -6,7 +6,8 @@ import { CONFIG_FILENAME } from '../config.mjs';
 import { findVaultRoot } from '../vault.mjs';
 import { acquireLock } from '../guards/lock.mjs';
 import { GuardError } from '../guards/location.mjs';
-import { runLanding } from '../landing/land.mjs';
+import { FETCH_TIMEOUT_MS, runLanding } from '../landing/land.mjs';
+import { fastForwardVault } from '../worktree.mjs';
 import { removeLease } from '../intraday/lease.mjs';
 import { recordIntradayRunOf } from '../intraday/run-record.mjs';
 
@@ -78,8 +79,16 @@ export async function runLand(argv, io, t, deps = {}) {
     return EXIT.FAILURE;
   } finally {
     if (intraday) closeIntradayRun({ root, env, outcome, closing, t, io });
+    // Ruling R37: what landed reaches the person's checkout, which the briefing reads, where that
+    // is safe; after the run's record, so a session cut short at its Bash call's end loses only this.
+    if (closing.landed.length > 0) sayFastForward(io, t, fastForwardVault(root, { env, timeout: FETCH_TIMEOUT_MS }));
     lock.release();
   }
+}
+
+function sayFastForward(io, t, done) {
+  if (done.result === 'fast_forwarded') io.stdout.write(`${t('land.vault_fast_forwarded', { from: done.from.slice(0, 12), to: done.to.slice(0, 12) })}\n`);
+  else io.stdout.write(`${t('land.vault_left', { reason: done.reason ?? done.result })}\n`);
 }
 
 // Never throws: the run's own record and lease must not turn a landing into a failure.

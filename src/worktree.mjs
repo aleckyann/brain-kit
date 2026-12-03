@@ -6,7 +6,9 @@
 // another vault's state (src/commands/machine.mjs).
 import { existsSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
-import { OFFLINE_PATTERNS, defaultBranch, defaultBranchUpstream, fetch, runGit } from './git.mjs';
+import {
+  OFFLINE_PATTERNS, currentBranch, defaultBranch, defaultBranchUpstream, dirtyPaths, fetch, ignoredInTheWay, operationInProgress, resolveCommit, runGit,
+} from './git.mjs';
 import { stateRootFor, vaultIdFor } from './state.mjs';
 
 const NAME = /^[a-z][a-z0-9-]*$/;
@@ -77,4 +79,36 @@ export function clearFolder(vaultRoot, path, env = process.env) {
   }
   rmSync(real, { recursive: true, force: true });
   return null;
+}
+
+// Ruling R37: the vault's own checkout, which the briefing reads, brought to the default branch's
+// freshly fetched tip, only where that cannot touch a person's work: it is on the default branch,
+// no operation is half done, `git status` shows nothing, the tip descends from HEAD and no ignored
+// file is in the way (`git merge --ff-only` replaces one without a word, and an ignored file is
+// where another session keeps a draft). Otherwise it is left exactly as it is: never a branch
+// switched, a stash, a reset or a failure. Callers hold the kit lock. `timeout` bounds each network
+// call of the fetch. Returns { result: 'fast_forwarded', from, to }, { result: 'up_to_date' } or
+// { result: 'skipped', reason, detail? }, for the caller's one line.
+export function fastForwardVault(root, { env = process.env, timeout } = {}) {
+  const skipped = (reason, detail) => (detail === undefined ? { result: 'skipped', reason } : { result: 'skipped', reason, detail });
+  try {
+    const found = defaultBranch(root, { env });
+    if (found === null || found.bare === null) return skipped('no_default_branch');
+    const upstream = defaultBranchUpstream(root, found, { env });
+    if (upstream.local || !upstream.remote || !upstream.branch) return skipped('no_default_branch');
+    if (currentBranch(root, { env }) !== found.bare) return skipped('other_branch');
+    if (operationInProgress(root, { env }) !== null) return skipped('operation_in_progress');
+    if (dirtyPaths(root, { env }).length > 0) return skipped('dirty');
+    const fetched = fetch(root, upstream.remote, { branch: upstream.branch, env, timeout });
+    if (fetched.status !== 'fetched') return skipped('fetch_failed', fetched.detail ?? fetched.status);
+    const head = resolveCommit(root, 'HEAD', { env });
+    if (head === fetched.sha) return { result: 'up_to_date' };
+    if (head === null || runGit(root, ['merge-base', '--is-ancestor', head, fetched.sha], { env }).status !== 0) return skipped('not_fast_forward');
+    if (ignoredInTheWay(root, [fetched.sha], { env }).length > 0) return skipped('ignored_in_the_way');
+    const merged = runGit(root, ['merge', '--ff-only', '-q', fetched.sha], { env });
+    if (merged.status !== 0 || resolveCommit(root, 'HEAD', { env }) !== fetched.sha) return skipped('merge_failed', merged.stderr.trim() || `git exited with status ${merged.status}`);
+    return { result: 'fast_forwarded', from: head, to: fetched.sha };
+  } catch (error) {
+    return skipped('git_failed', error instanceof Error ? error.message : String(error));
+  }
 }

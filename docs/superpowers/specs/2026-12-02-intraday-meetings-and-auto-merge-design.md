@@ -243,7 +243,15 @@ discarded: the kit owns these trees and nobody works in them.
   work, the model's cwd, the user-rule mirror, the round record, cleanup and
   leftovers use the worktree; `prepareKitWorktree` replaces sync and the dirty
   check. A dirty main checkout no longer postpones rounds, and no round reads,
-  restores or commits a person's edit.
+  restores or commits a person's edit. The vault's own checkout, which the
+  briefing reads, is only fast-forwarded when clean and on the default branch
+  (ruling R37, `fastForwardVault`): after the starting landing step, again
+  after a closing landing that merged something, and at the end of `land`
+  when something landed; only when its branch is the default branch, no
+  operation is in progress, `dirtyPaths` is empty, no ignored file is in the
+  way and the fetched tip descends from HEAD. It never switches branches,
+  stashes, resets, fails or postpones anything; every skip and every result
+  is one log line.
 - **Serialization.** Before its model starts, the daily round waits while the
   intraday lease is fresh (polling, never longer than the lease's 30 minutes):
   it checks the lease under the lock, and when the lease is fresh it releases

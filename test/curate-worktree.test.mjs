@@ -17,10 +17,12 @@ import { createTranslator } from '../src/lang.mjs';
 import { EXIT } from '../src/exit-codes.mjs';
 import { stateDirFor, stateRootFor } from '../src/state.mjs';
 import { kitWorktreePath } from '../src/worktree.mjs';
+import { readLanded, readQueue } from '../src/landing/queue.mjs';
 import { claudeProjectName } from '../src/sources/transcripts-claude-code.mjs';
 import { git } from './helpers/git-repo.mjs';
 import { afterPush, fingerprint } from './helpers/propose-world.mjs';
 import { FAKE, makeCurateWorld, note, utcDay, withConnectors } from './helpers/curate-world.mjs';
+import { green } from './helpers/fake-gh-land.mjs';
 import { assistant, user } from './helpers/transcripts-world.mjs';
 
 const t = createTranslator('en');
@@ -28,8 +30,8 @@ const ROUND_STEPS = ['machine', 'lock', 'lease', 'network', 'index_lock', 'landi
 
 // A curate world with curate.worktree on (committed and pushed), its
 // machine.json moved to the state dir the vault's own path derives.
-function worktreeWorld(edit = () => {}) {
-  const w = makeCurateWorld({ config: (c) => { c.curate.worktree = true; edit(c); } });
+function worktreeWorld(edit = () => {}, { autoMerge = false } = {}) {
+  const w = makeCurateWorld({ autoMerge, config: (c) => { c.curate.worktree = true; edit(c); } });
   const { BRAIN_KIT_STATE_DIR: _pinned, ...env } = w.env;
   const state = stateDirFor(w.vault, env);
   mkdirSync(state, { recursive: true, mode: 0o700 });
@@ -276,4 +278,73 @@ test('a worktree the round cannot prepare ends it as sync would: offline 69, any
   assert.equal(remoteless.lastRun().reasonCode, 'sync_failed');
   assert.match(remoteless.lastRun().reason, /sync failed \(no remote named origin\)/);
   assert.deepEqual(r.steps.slice(-1), ['worktree']);
+});
+
+// Ruling R37: the vault's checkout, which the briefing reads, follows the tip where that is safe.
+test('a worktree round fast-forwards the vault\'s clean checkout on the default branch, never in --check, and logs it', async () => {
+  const w = worktreeWorld();
+  w.publishNotes(1);
+  const before = git(w.vault, ['rev-parse', 'HEAD']).trim();
+  const checked = await round(w, {}, ['--check']);
+  assert.equal(checked.status, EXIT.OK, checked.stderr);
+  assert.equal(git(w.vault, ['rev-parse', 'HEAD']).trim(), before, '--check moves nothing of the person\'s');
+  const r = await round(w);
+  assert.equal(r.status, EXIT.OK, r.stderr);
+  assert.deepEqual(r.steps, ROUND_STEPS, 'no step of its own');
+  assert.equal(git(w.vault, ['rev-parse', 'HEAD']).trim(), w.remoteSha('refs/heads/main'));
+  assert.equal(git(w.vault, ['branch', '--show-current']).trim(), 'main');
+  assert.equal(existsSync(join(w.vault, 'published-1.md')), true);
+  assert.match(w.logText(), /fast_forward \{"result":"fast_forwarded"/);
+});
+
+test('a worktree round leaves a checkout on another branch as it is, and says why in its log', async () => {
+  const w = worktreeWorld();
+  git(w.vault, ['checkout', '-q', '-b', 'mine']);
+  w.publishNotes(1);
+  const before = git(w.vault, ['rev-parse', 'HEAD']).trim();
+  const r = await round(w);
+  assert.equal(r.status, EXIT.OK, r.stderr);
+  assert.equal(git(w.vault, ['rev-parse', 'HEAD']).trim(), before);
+  assert.equal(git(w.vault, ['branch', '--show-current']).trim(), 'mine');
+  assert.match(w.logText(), /fast_forward \{"result":"skipped","reason":"other_branch"\}/);
+});
+
+// Final review F6: curate.worktree together with auto-merge, the brain's own configuration.
+test('worktree and auto-merge together: the queue lands before the worktree, which starts at the merge; the round\'s own pull request lands at 15b; the checkout follows', async () => {
+  const w = worktreeWorld(() => {}, { autoMerge: true });
+  const MERGE = { status: 0, stderr: '' };
+  const merged = (commit, extra = {}) => green(commit, { state: 'MERGED', mergeable: 'UNKNOWN', ...extra });
+  // A merge on the server moves the remote's main to the merged commit.
+  const moveMain = (sha) => ['git', '--git-dir', w.remote, 'update-ref', 'refs/heads/main', sha];
+  const queued = w.queuePr('bot/queued', { 'notes/landed.md': note('Landed') });
+  w.landSpec({ 'bot/queued': { views: [green(queued), merged(queued)], merge: { ...MERGE, run: moveMain(queued) } } });
+  proposing(w);
+  let workAtStart = null;
+  let queuedAtLand = null;
+  const r = await round(w, {
+    onStep: (step) => {
+      if (step === 'config') workAtStart = git(w.work, ['rev-parse', 'HEAD']).trim();
+      if (step !== 'land') return;
+      queuedAtLand = readQueue(w.vault, w.env).entries;
+      for (const entry of queuedAtLand) {
+        w.landSpec({ [entry.branch]: { views: [green(entry.commit, { number: 8 }), merged(entry.commit, { number: 8 })], merge: { ...MERGE, run: moveMain(entry.commit) } } });
+      }
+    },
+  });
+  assert.equal(r.status, EXIT.OK, r.stderr);
+  assert.ok(r.steps.indexOf('landing') < r.steps.indexOf('worktree'), r.steps.join(', '));
+  assert.equal(workAtStart, queued, 'the worktree starts at the merge the starting landing made');
+  const last = w.lastRun();
+  assert.equal(last.reasonCode, 'proposed');
+  assert.deepEqual(last.landing.start.landed, [7]);
+  assert.deepEqual(queuedAtLand.map((e) => e.branch), [last.proposed.branch], 'propose queued the round\'s branch from the worktree, in the common dir');
+  assert.deepEqual(last.landing.end, { landed: [8], kept: [], dropped: [], problem: null });
+  assert.deepEqual(readLanded(w.vault, { env: w.env }).records.map((rec) => rec.branch), ['bot/queued', last.proposed.branch]);
+  assert.equal(readQueue(w.vault, w.env).entries.length, 0);
+  const tip = w.remoteSha('refs/heads/main');
+  assert.equal(tip, queuedAtLand[0].commit);
+  assert.equal(git(w.vault, ['rev-parse', 'HEAD']).trim(), tip, 'the vault\'s checkout followed both merges');
+  assert.equal(existsSync(join(w.vault, 'notes', 'landed.md')), true);
+  assert.equal(existsSync(join(w.vault, 'notes', 'meeting.md')), true);
+  assert.equal((w.logText().match(/fast_forward \{"result":"fast_forwarded"/g) ?? []).length, 2, 'after the worktree and after the closing landing');
 });

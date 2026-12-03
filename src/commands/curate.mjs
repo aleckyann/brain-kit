@@ -39,7 +39,11 @@
 //       (sync_failed). The round then works there (git, the model, its
 //       configuration and prompt, the user-rule mirror, the round record,
 //       the snapshot, the cleanup, the leftovers), never in the vault's
-//       working tree, while its state, lock, watermark and the transcripts
+//       working tree, which it only fast-forwards where that is safe (ruling
+//       R37: on the default branch, clean, no operation, nothing ignored in
+//       the way, the tip descending from HEAD; one log line either way, and
+//       again after a closing landing that merged something; never in
+//       --check), while its state, lock, watermark and the transcripts
 //       source's {vault} stay the vault's
 //    6. only now load the configuration and check the prompt it names and
 //       the allow rules it adds (one that grants a path or command tool
@@ -177,7 +181,7 @@ import { landQueue } from '../landing/land.mjs';
 import { holdsAnything, readQueue } from '../landing/queue.mjs';
 import { WAIT_REASONS } from '../landing/verdict.mjs';
 import { LEASE_TTL_MS, readLease } from '../intraday/lease.mjs';
-import { prepareKitWorktree } from '../worktree.mjs';
+import { fastForwardVault, prepareKitWorktree } from '../worktree.mjs';
 
 const ROOT_INDEX = 'index.md';
 // How often a round waiting on the meeting routine's lease looks again.
@@ -1393,9 +1397,9 @@ export async function runCurate(argv, io, t, deps = {}) {
     // 5. Sync, under the lock this round holds. With curate.worktree the round
     // works in the kit's own worktree instead (spec part B), brought to the
     // default branch's fetched tip with whatever an earlier round left there
-    // discarded; the vault's working tree is never synced, checked or
-    // written, so a person's edit there neither postpones a round nor ends
-    // up in one.
+    // discarded; the vault's working tree is never checked or written, so a
+    // person's edit there neither postpones a round nor ends up in one. It is
+    // only fast-forwarded where that is safe (ruling R37, fastForwardVault).
     if (inWorktree) {
       onStep('worktree');
       const prepared = prepareKitWorktree(root, 'curate', { env });
@@ -1405,6 +1409,9 @@ export async function runCurate(argv, io, t, deps = {}) {
           : fail(EXIT.FAILURE, 'sync_failed', t('curate.sync_failed', { detail: prepared.detail }));
       }
       log('worktree', { path: prepared.path, tip: prepared.tip, created: prepared.created });
+      // Ruling R37: the person's checkout, which the briefing reads, follows the tip where that is
+      // safe, as sync used to bring it; never in a --check, which changes nothing of theirs.
+      if (!parsed.check) log('fast_forward', fastForwardVault(root, { env }));
       // shortcut: the worktree's top level, so a vault below its repository's
       // top level stops at step 6 (config_invalid); propose refuses such a
       // vault anyway (propose.not_toplevel). Join the prefix if one ever must.
@@ -2133,6 +2140,8 @@ export async function runCurate(argv, io, t, deps = {}) {
       const { summary } = await landingPass(root, closing, env, landingOptions, log);
       run.landing.end = summary;
       log('land', summary);
+      // Ruling R37: what the closing landing merged reaches the person's checkout too.
+      if (inWorktree && summary.landed.length > 0) log('fast_forward', fastForwardVault(root, { env }));
       const acting = summary.kept.filter((k) => !WAIT_REASONS.includes(k.reason));
       if (actionKey({ kept: acting }) !== lastActionKey(previousRun)) {
         for (const k of acting) notices.push(t('curate.notice_landing_kept', { branch: k.branch, reason: k.reason }));

@@ -125,7 +125,7 @@ export async function landQueue(root, {
 
 // R22: a landing fits the two-minute Bash call a routine runs it in. The rules'
 // fetch asks the remote twice, 15 s each; the queue gets what is left of 100 s.
-const FETCH_TIMEOUT_MS = 15000;
+export const FETCH_TIMEOUT_MS = 15000;
 const TOTAL_MS = 100000;
 
 // One landing, for a caller that holds the lock (`land`, `prompt intraday`): the

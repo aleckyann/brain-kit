@@ -200,8 +200,14 @@ once broke a real routine.
    checkout, a kit-owned worktree at the default branch's fetched tip, with anything an
    earlier round left there discarded, and works there from here on (git, the model, the
    configuration and prompt, the round record, the cleanup and the leftovers). The vault's
-   working tree is never synced, checked or written, so a person's uncommitted edit neither
-   postpones a round (step 8 does not apply) nor ends up in a pull request. Offline: exit 69
+   working tree is never checked or written, so a person's uncommitted edit neither
+   postpones a round (step 8 does not apply) nor ends up in a pull request. It is only
+   fast-forwarded, because the briefing reads it: once the worktree is prepared, and again
+   after a closing landing (step 15b) that merged something, and only when it is on the
+   default branch, no operation is half done, `git status` shows nothing, no ignored file is
+   in the way and the fetched tip descends from its HEAD. Otherwise it is left exactly as it
+   is (no branch switched, no stash, no reset) and the round goes on; either way the log says
+   so in one line (`fast_forward`). `--check` never touches it. Offline: exit 69
    `sync_offline`; any other failure: exit 1 `sync_failed`. The lock, the state directory,
    the watermark and the transcripts source stay the vault's.
 6. **The configuration and the prompt, as synced.** Only now, so a change you merged
@@ -774,7 +780,9 @@ With it on, every `propose` that publishes a branch (in a round or by hand) adds
 and its commit to a queue in the git common directory (`brain-kit-to-land.json`), shared by
 every worktree. `brain-kit land` takes the vault lock and goes through the queue; the
 daily round does the same at its start and its end (steps 4c and 15b), and so does each
-run of the meeting routine. A pull request merges, with a merge commit and on the server,
+run of the meeting routine. When something landed, `land` then fast-forwards your checkout
+to the new tip under the same conditions as a worktree round (step 5), or leaves it as it
+is, and says which in one line. A pull request merges, with a merge commit and on the server,
 only when all of this holds, and anything else stays queued with its reason:
 
 - it is open, its base is the default branch, and its head is the commit `propose` queued;
@@ -811,7 +819,10 @@ not defend against that.
 own, a worktree in a `brain-kit-worktrees` folder beside the kit's state directories, reset to the default branch's fetched tip at every
 round, with leftovers of the last one discarded: nobody works in it. Step 5 becomes
 `worktree` (see above). A dirty working tree no longer postpones rounds, and a round
-never reads, restores or commits your edit. The setting is read from the vault's local
+never reads, restores or commits your edit. Your own checkout, which the briefing reads, is
+not synced any more: it is fast-forwarded after each landing only when it is clean and on
+the default branch (step 5 says exactly when). A checkout with work in progress stays behind
+until you run `brain-kit sync` or pull. The setting is read from the vault's local
 checkout before the sync, so turning it off on the default branch takes effect once your
 own checkout has that change (pull it, or merge the pull request and run `brain-kit sync`).
 
@@ -920,7 +931,7 @@ otherwise `~/.local/state/brain-kit/<vault name>-<hash>/` (or under `$XDG_STATE_
 
 The log is `logs/curate-YYYY-MM-DD.log`, one file per day, one line per event:
 `<instant> <event> <json>`. The events are `start`, `network_did_not_wait`,
-`index_lock_moved` and `index_lock_kept` (step 4b: the move, or the condition that kept the lock), `lease_wait` (step 3b: the round began waiting for the meeting routine's lease, with when it expires) and `lease_done`, `landing` (step 4c's result), `landing_skipped` (auto-merge is off at the default branch's tip, or its rules could not be read, with the problem) and `landing_failed` (the landing threw, with the error), `worktree` (step 5 with `curate.worktree`: the path, the tip and whether it was just created), `land` and `land_skipped` (the same two for step 15b, which `interrupted` skips too), `cli_repair` (the installer's outcome, or the condition that kept it from running), `incident_not_written` and `incidents_not_pruned` (the incident file could not be appended to or pruned, with the error code),
+`index_lock_moved` and `index_lock_kept` (step 4b: the move, or the condition that kept the lock), `lease_wait` (step 3b: the round began waiting for the meeting routine's lease, with when it expires) and `lease_done`, `landing` (step 4c's result), `landing_skipped` (auto-merge is off at the default branch's tip, or its rules could not be read, with the problem) and `landing_failed` (the landing threw, with the error), `worktree` (step 5 with `curate.worktree`: the path, the tip and whether it was just created), `fast_forward` (with `curate.worktree`: the vault's own checkout brought to the tip, or the reason it was left as it is), `land` and `land_skipped` (the same two for step 15b, which `interrupted` skips too), `cli_repair` (the installer's outcome, or the condition that kept it from running), `incident_not_written` and `incidents_not_pruned` (the incident file could not be appended to or pruned, with the error code),
 `days_remaining`, `days_deferred`, `source_skipped`, `source_off` (a listed source half
 configured), `source_warning`, `source_no_day` (a source with no open day of its own),
 `source_blocked` (a connector source a user rule blocked, with the rule), `source_waiting`

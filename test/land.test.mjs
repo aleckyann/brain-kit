@@ -373,3 +373,52 @@ test('land takes its rules from the default branch\'s tip, never from the checko
   assert.equal(off.ghCalls().length, 0, 'the tip says off: gh is never asked');
   assert.equal(queued(off).length, 1);
 });
+
+// Final review F6 (deferred from Task 4): a queued branch GitHub knows no pull request for.
+test('a queued branch with no pull request is kept as view_failed', async () => {
+  const w = world();
+  const run = await land(w, {});
+  assert.equal(run.code, EXIT.DEGRADED, run.stderr);
+  assert.match(run.stderr, /bot\/x \(view_failed\)/);
+  assert.equal(calls(w, 'merge').length, 0);
+  assert.equal(queued(w).length, 1);
+});
+
+// Ruling R37: once something landed, the vault's checkout follows the tip where that is safe.
+// A commit on top of the remote's main, published on a side ref: where the server's merge leaves main.
+function serverMerge(w) {
+  git(w.elsewhere, ['pull', '-q', 'origin', 'main']);
+  writeFileSync(join(w.elsewhere, 'merged.md'), '# Merged\n');
+  git(w.elsewhere, ['add', 'merged.md']);
+  git(w.elsewhere, ['commit', '-q', '-m', 'the merge']);
+  const sha = git(w.elsewhere, ['rev-parse', 'HEAD']).trim();
+  git(w.elsewhere, ['push', '-q', 'origin', `${sha}:refs/heads/server-merge`]);
+  git(w.elsewhere, ['reset', '-q', '--hard', 'HEAD~1']);
+  return { sha, run: ['git', '--git-dir', w.remote, 'update-ref', 'refs/heads/main', sha] };
+}
+
+test('land fast-forwards a clean checkout on the default branch once something landed, and says so', async () => {
+  const w = world();
+  const from = git(w.vault, ['rev-parse', 'HEAD']).trim();
+  const server = serverMerge(w);
+  const run = await land(w, ok(w, (c) => [green(c), merged(c)], { merge: { ...merge, run: server.run } }));
+  assert.equal(run.code, EXIT.OK, run.stderr);
+  assert.equal(git(w.vault, ['rev-parse', 'HEAD']).trim(), server.sha);
+  assert.ok(run.stdout.includes(t('land.vault_fast_forwarded', { from: from.slice(0, 12), to: server.sha.slice(0, 12) })), run.stdout);
+});
+
+test('land leaves a dirty checkout as it is, and says why; with nothing landed it does not look', async () => {
+  const w = world();
+  const server = serverMerge(w);
+  writeFileSync(join(w.vault, 'index.md'), '# Index\n\nmy uncommitted edit\n');
+  const before = git(w.vault, ['rev-parse', 'HEAD']).trim();
+  const run = await land(w, ok(w, (c) => [green(c), merged(c)], { merge: { ...merge, run: server.run } }));
+  assert.equal(run.code, EXIT.OK, run.stderr);
+  assert.equal(git(w.vault, ['rev-parse', 'HEAD']).trim(), before);
+  assert.equal(readFileSync(join(w.vault, 'index.md'), 'utf8'), '# Index\n\nmy uncommitted edit\n');
+  assert.ok(run.stdout.includes(t('land.vault_left', { reason: 'dirty' })), run.stdout);
+  const kept = world();
+  const out = await land(kept, ok(kept, (c) => [green(c, { mergeable: 'CONFLICTING' })]));
+  assert.equal(out.code, EXIT.DEGRADED);
+  assert.ok(!out.stdout.includes("The vault's checkout"), out.stdout);
+});
