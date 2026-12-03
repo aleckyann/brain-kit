@@ -213,6 +213,7 @@ import {
   currentBranch, defaultBranch, defaultBranchUpstream, dirtyPathBytes, fetch, gitEnv, hasNoCommit, isBranchName, operationInProgress, publishedBranch, resolveCommit,
   runGit, trackedRemote,
 } from '../git.mjs';
+import { enqueue, readQueue } from '../landing/queue.mjs';
 import { runValidate } from './validate.mjs';
 import { runLint } from './lint.mjs';
 import { PROTECTED_PATHS } from '../curate/tools.mjs';
@@ -530,7 +531,7 @@ async function proposeUnderLock({ root, cwd, config, parsed, io, t, env, now, wa
   // header, "An open pull request is added to").
   const open = round === null ? openProposalOf(root, t, env, names, gitConfig.pr_command, base) : null;
   if (open !== null) {
-    return addToOpenProposal({ root, io, t, env, parsed, scratch, guardWaitMs, walkVault, commonDir, open, chosen, names, head, remote, base, urls, pinned, title, origin, identity: gitConfig.agent_identity });
+    return addToOpenProposal({ root, io, t, env, now, config, parsed, scratch, guardWaitMs, walkVault, commonDir, open, chosen, names, head, remote, base, urls, pinned, title, origin, identity: gitConfig.agent_identity });
   }
 
   if (parsed.dry) {
@@ -588,6 +589,7 @@ async function proposeUnderLock({ root, cwd, config, parsed, io, t, env, now, wa
       const entry = { opened: false, remote, branch, commit, paths: names };
       if (round !== null) recordRound(root, io, t, env, round, entry);
       else recordLedger(root, io, t, env, guardWaitMs, entry);
+      queueForLanding(root, io, t, env, now, config, { branch, commit, opened: false });
     }
     return EXIT.DEGRADED;
   }
@@ -595,8 +597,19 @@ async function proposeUnderLock({ root, cwd, config, parsed, io, t, env, now, wa
   const code = openPullRequest(root, io, t, env, { program, base, branch, title, bodyFile, scratch, count: names.length, origin, createCommand });
   const entry = { opened: code === EXIT.OK, remote, branch, commit, paths: names };
   const recorded = round !== null ? recordRound(root, io, t, env, round, entry) : recordLedger(root, io, t, env, guardWaitMs, entry);
-  if (!recorded) return EXIT.DEGRADED;
+  const queued = queueForLanding(root, io, t, env, now, config, { branch, commit, opened: code === EXIT.OK });
+  if (!recorded || !queued) return EXIT.DEGRADED;
   return code;
+}
+
+// A published branch joins the landing queue when the vault turned
+// auto_merge on (absent means off). False when the queue could not be written.
+function queueForLanding(root, io, t, env, now, config, { branch, commit, opened }) {
+  if (config.git.auto_merge !== true) return true;
+  const done = enqueue(root, { branch, commit, at: now().toISOString(), opened }, { env });
+  if (done.ok) return true;
+  io.stderr.write(`${t('propose.queue_failed', { file: readQueue(root, env).file ?? done.code })}\n`);
+  return false;
 }
 
 // The open pull request the chosen paths are already in: { branch, entry,
@@ -628,7 +641,7 @@ function openProposalOf(root, t, env, names, program, base) {
 }
 
 // The commit added to an open pull request's branch (the header).
-async function addToOpenProposal({ root, io, t, env, parsed, scratch, guardWaitMs, walkVault, commonDir, open, chosen, names, head, remote, base, urls, pinned, title, origin, identity }) {
+async function addToOpenProposal({ root, io, t, env, now, config, parsed, scratch, guardWaitMs, walkVault, commonDir, open, chosen, names, head, remote, base, urls, pinned, title, origin, identity }) {
   const { branch, entry, url } = open;
   const ref = `refs/heads/${branch}`;
   if (parsed.dry) {
@@ -653,6 +666,7 @@ async function addToOpenProposal({ root, io, t, env, parsed, scratch, guardWaitM
   }
   const next = { opened: true, remote, branch, commit, paths: [...new Set([...entry.paths, ...names])].sort() };
   const recorded = recordUpdate(root, io, t, env, guardWaitMs, entry, next);
+  const queued = queueForLanding(root, io, t, env, now, config, { branch, commit, opened: true });
   if (published.held.length !== urls.length) {
     const missing = urls.filter((each) => !published.held.includes(each));
     const command = missing.map((each) => commandLine('git', ['push', each, `${commit}:${ref}`])).join(' && ');
@@ -660,7 +674,7 @@ async function addToOpenProposal({ root, io, t, env, parsed, scratch, guardWaitM
     return EXIT.DEGRADED;
   }
   io.stdout.write(`${t('propose.updated', { url: url === '' ? branch : url, branch, count: names.length, origin })}\n`);
-  return recorded ? EXIT.OK : EXIT.DEGRADED;
+  return recorded && queued ? EXIT.OK : EXIT.DEGRADED;
 }
 
 // The ledger after an addition: the branch's local ref moved from the
