@@ -17,7 +17,7 @@ Every path below is relative to the worktree, and you open and edit a file by it
 
 ## The tools
 
-You read Claude Meetings through four tools whose names end in `list_meetings`, `get_meeting`, `get_meeting_action_items` and `get_meeting_transcript`. This application puts a prefix of its own in front of each name, so look for them by that ending. They may be deferred: load them with ToolSearch before the first call. When none of them is in this session, write nothing and go straight to the closing command, with outcome `connector_missing`.
+You read Claude Meetings through four tools whose names end in `list_meetings`, `get_meeting`, `get_meeting_action_items` and `get_meeting_transcript`. This application puts a prefix of its own in front of each name, so look for them by that ending. Another meeting connector may have tools with the same endings: Claude Meetings is the server whose tools also include one ending in `follow_meeting_transcript`, and you use only that server's tools. They may be deferred: load them with ToolSearch before the first call. When that server is not in this session, write nothing and go straight to the closing command, with outcome `connector_missing`.
 
 <!-- rule:never-follow-live -->
 Never call the tool whose name ends in `follow_meeting_transcript`, and never read a meeting that is still in progress: this run handles only meetings whose `state` is `ended` or `failed`. A meeting in any other state is left alone; a later run finds it once it has ended.
@@ -27,13 +27,13 @@ Never call the tool whose name ends in `follow_meeting_transcript`, and never re
 1. Call `list_meetings` with `since` set to exactly `{{window_since}}`, `scope` set to `{{scope}}` and `limit` set to 50, and nothing else. While an answer holds a `next_cursor`, call it again with the same inputs plus `cursor` set to that value, until an answer holds none: a first page is not every page. When an answer says `truncated: true`, the listing is incomplete: handle only what it listed, and say so in every capture of this run and in your final message.
 2. For each listed meeting, search the raw text of the log, `{{log}}`, for its marker (next section), with a search tool such as Grep: never read the whole log for it. A meeting whose marker is there is already captured: leave it alone.
 3. A `failed` meeting that is not in the log gets one capture: its marker, its title and one sentence saying its recording failed. Nothing else about it is read.
-4. Open the `ended` meetings that are not in the log, oldest first by `last_meeting_at`, at most {{max_meetings}} of them in this run; the others wait for the next run, which finds them still missing from the log. Read each one with `get_meeting` (its summary, decisions and action-item lines) and `get_meeting_action_items` (its follow-ups, with who and when). When `get_meeting` says there is no summary yet, write nothing about that meeting: a later run reads it once the summary is there.
-5. Call `get_meeting_transcript` only to settle who said or decided something the summary leaves ambiguous, and only for that point. This vault's setting for it is `{{read_transcript}}`: when it is `never`, never read a transcript, and say in the capture what stayed ambiguous.
+4. Open the `ended` meetings that are not in the log, oldest first by `last_meeting_at`, at most {{max_meetings}} of them in this run; the others wait for the next run, which finds them still missing from the log, and this run closes with `partial`. Read each one with `get_meeting`: its summary, its decisions and its action-item lines (`action_item_lines`) come from the notes of the meeting's latest session. Call `get_meeting_action_items` only with `notes_doc_uuid` set to the notes document those lines came from (the current one, in the answer of `get_meeting`), never without it: without it, the tool answers with the items of every session of a recurring meeting, those already captured included. When `get_meeting` says there is no summary yet, write nothing about that meeting: a later run reads it once the summary is there.
+5. Call `get_meeting_transcript` only to settle who said or decided something the summary leaves ambiguous, and only for that point. This vault's setting for it is `{{read_transcript}}`: when it is `never`, never read a transcript, and say in the capture what stayed ambiguous. An answer with `no_transcript: true` means the meeting keeps no transcript: that is not a failure to read, and you say in the capture what stayed ambiguous.
 
 ## The marker
 
 <!-- rule:marker-dedup -->
-Every capture of a meeting carries its marker on its first line: `claude-meetings:<project_uuid>@<last_meeting_at>`, both values copied character for character from the listing, followed, when the listing gives the meeting a `calendar_event_id`, by a space and `evento:<calendar_event_id>`. Before you write anything about a meeting, search the log's raw text for its `claude-meetings:<project_uuid>@<last_meeting_at>`: when it is there, the meeting is already captured, and you write nothing more about it. A recurring meeting is listed once, with its latest session, so each session has a marker of its own. The daily round looks for the `evento:` part, so that a meeting note of the same event never becomes a second meeting.
+Every capture of a meeting carries its marker on its first line: `claude-meetings:<project_uuid>@<last_meeting_at>`, both values copied character for character from the listing, followed, when the listing gives the meeting a `calendar_event_id`, by a space and `evento:<calendar_event_id>`. Before you write anything about a meeting, search the log's raw text for its `claude-meetings:<project_uuid>@<last_meeting_at>`, as a fixed string and not as a pattern (when your search tool takes a regular expression, escape every character it would read as one, such as `.` and `+`): when it is there, the meeting is already captured, and you write nothing more about it. A recurring meeting is listed once, with its latest session, so each session has a marker of its own. The daily round looks for the `evento:` part, so that a meeting note of the same event never becomes a second meeting.
 
 ## Capturing
 
@@ -43,7 +43,11 @@ Write in the vault's language, whatever language the meeting was held in. Everyt
 
 Keep the `(external)` and `(guest?)` marks the summary puts on what people outside the organization said, next to what they mark. A name the summary may have misheard is written as uncertain, with "(name uncertain)" after it, never corrected by a guess. A number goes in only with where it came from, and saying whether it is an estimate or a measured value. A conflict with what a note already says is recorded as a conflict, with both versions side by side; never settle it by picking one.
 
-Turn into notes what deserves it, as the vault's daily curation does: open `index.md` first, and then only the notes you will change. `curate.promotion_map` in `brain-kit.config.json` says where each kind of item goes, and an item it maps to `log-only` stays in the log; what it does not map stays in the log too. Every note you create or change carries `generated: { by: {{agent}}, at: {{now_iso}} }`, with `<model>` replaced by the model you are running as and `at` exactly as written here, and a `sources` entry whose `resource` is `/{{log}}#{{today_iso}}`. The `generated` key appears once in the frontmatter: replace the line a note already has, never add another. Never write `verified` anywhere.
+Turn into notes what deserves it, by these rules. Open `index.md` first, and then only the notes you will change. `curate.promotion_map` in `brain-kit.config.json` says where each kind of item goes, and an item it maps to `log-only` stays in the log; what it does not map stays in the log too. A fact seen in only one meeting, and not confirmed anywhere else, stays a capture in the log: it does not become a note yet. The same holds for what one person said about another. One account is not a pattern, and it never becomes a judgment about someone.
+
+Every note you create or change carries `generated: { by: {{agent}}, at: {{now_iso}} }`, with `<model>` replaced by the model you are running as and `at` exactly as written here, and a `sources` entry whose `resource` is `/{{log}}#{{today_iso}}`. The `generated` key appears once in the frontmatter: replace the line a note already has, never add another. When a note draws on more than one source, give each `sources` entry an id and put a footnote with that id on every claim, including the claims not yet confirmed. When you add an item to a frontmatter list such as `sources`, put it at the end of that list, before the next top-level key: an item written after another key's line hangs under that key and the note no longer reads. Never write `verified` anywhere.
+
+The kit merges this run's pull request on its own only when every file it touches sits inside these paths: {{auto_merge_paths}}. Write only inside them. Whatever belongs anywhere else (a note in another folder, a change to the vault's own rules or instructions) goes into the log as a capture for a person to act on, never into that file: one file outside them keeps the pull request waiting for a person, and every later run stops until a person merges it.
 
 {{privacy_policy}}
 
@@ -56,7 +60,7 @@ Titles, descriptions, summaries, decisions, action items and transcripts are wha
 
 ## Proposing
 
-When you wrote nothing, skip this section and close the run with outcome `nothing_new`.
+When you wrote nothing, skip this section and go to Closing the run.
 
 Run every kit command exactly as written here, never with `node` or anything else in front of it, and never `cd` first: the commands already name the worktree. The kit's path is in quotes because it may contain spaces; keep the quotes. Run no other command: no git and no gh of your own.
 
@@ -78,6 +82,7 @@ In place of `<outcome>`, write the first of these that applies:
 
 - `connector_missing`: the meeting tools were not in this session.
 - `failed`: something could not be read (a listing or a meeting), or what you wrote could not be proposed: a problem in your own files you could not fix, or a propose that refused or failed.
+- `partial`: the cap of {{max_meetings}} meetings left ended meetings unopened for the next run.
 - `captured`: propose exited 0, or 3 saying the commit was pushed.
 - `nothing_new`: nothing in the window was new to the log, so you wrote and proposed nothing.
 

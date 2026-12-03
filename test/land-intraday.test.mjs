@@ -9,6 +9,8 @@ import { acquireLock } from '../src/guards/lock.mjs';
 import { enqueue } from '../src/landing/queue.mjs';
 import { readLease, writeLease } from '../src/intraday/lease.mjs';
 import { readIntradayRun } from '../src/intraday/run-record.mjs';
+import { intradayWindow } from '../src/intraday/prompt.mjs';
+import { localDay } from '../src/guards/watermark.mjs';
 import { STATE_FILES } from '../src/state.mjs';
 import { makeProposeWorld } from './helpers/propose-world.mjs';
 
@@ -86,6 +88,22 @@ test('lastGoodAt is carried forward by a failed run and moved by nothing_new', a
   const last = readIntradayRun(dir);
   assert.notEqual(last.lastGoodAt, first);
   assert.equal(last.lastGoodAt, last.at);
+});
+
+// R31: a run the cap of max_meetings cut short left meetings for the next one.
+test('partial keeps lastGoodAt and notifies nothing, so the next window still reaches the older day', async () => {
+  const w = setup();
+  const dir = w.env.BRAIN_KIT_STATE_DIR;
+  const older = new Date(Date.now() - 3 * 86400000).toISOString();
+  writeFileSync(stateFile(w, STATE_FILES.LAST_RUN_INTRADAY), JSON.stringify({ at: older, outcome: 'captured', reason: null, landed: [], queued: [], needsPerson: [], lastGoodAt: older }));
+  const run = await land(w, ['--intraday', '--outcome', 'partial']);
+  assert.equal(run.code, EXIT.OK, run.stderr);
+  const record = readIntradayRun(dir);
+  assert.equal(record.outcome, 'partial');
+  assert.equal(record.lastGoodAt, older);
+  assert.deepEqual(w.notified(), []);
+  const window = intradayWindow({ startDay: '2026-01-01', lastGoodAt: record.lastGoodAt, now: new Date(), tz: 'UTC' });
+  assert.equal(window.sinceDay, localDay(new Date(older), 'UTC'));
 });
 
 test('land --intraday never writes last-run.json, the watermark or incidents.jsonl', async () => {

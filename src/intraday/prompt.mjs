@@ -29,11 +29,13 @@
 //
 // Every stop exits 0, as the briefing's refusals do: the session reads the line
 // and ends. disabled, lock_held and lease_fresh are silent and record nothing
-// (the next run tries again); config_invalid, lock_unusable, auto_merge_off,
-// landing_pending and worktree_failed need a person and are recorded as outcome
-// `stopped`, notified once per condition (./run-record.mjs). A stop after step 2
-// removes the lease it wrote. The record of a run that goes on is
-// `land --intraday`'s to write.
+// (the next run tries again); offline is recorded and never notified (a wait,
+// ruling R34); config_invalid, lock_unusable, auto_merge_off, landing_pending,
+// worktree_failed and internal_error (an unexpected error after the lease,
+// ruling R30) need a person and are recorded as outcome `stopped`, notified once
+// per condition (./run-record.mjs). The stop line is printed before the record
+// and its notice. A stop after step 2 removes the lease it wrote. The record of a
+// run that goes on is `land --intraday`'s to write.
 import { EXIT } from '../exit-codes.mjs';
 import { ConfigError, loadConfig } from '../config.mjs';
 import { acquireLock } from '../guards/lock.mjs';
@@ -85,10 +87,13 @@ export async function runIntradayPrompt({ root, config, env = process.env, now =
     io.stdout.write(`${t('intraday.stop', { reason })}\n`);
     return EXIT.OK;
   };
+  // The line first (ruling R34): a notify program that hangs never holds it back.
   const recorded = (reason, pass = { landed: [], kept: [] }) => {
+    const exit = stop(reason);
     recordIntradayRunOf(root, { env, now, outcome: 'stopped', reason, landed: pass.landed.map((r) => r.number), kept: pass.kept, t, io });
-    return stop(reason);
+    return exit;
   };
+  const said = (error) => (error instanceof Error ? error.message : String(error));
 
   // No vault at the path the task names: nowhere to record anything either.
   if (root === null) return stop('config_invalid');
@@ -114,8 +119,10 @@ export async function runIntradayPrompt({ root, config, env = process.env, now =
     let pass;
     try {
       pass = await runLanding(root, { env, deps: { ...deps.landing, deadlineMs: Math.max(0, LANDING_MS - (clock() - started)) } });
-    } catch {
-      pass = { disabled: false, landed: [], kept: [] };
+    } catch (error) {
+      // As the daily round's landing pass: nothing landed, and each queued entry is held for a person.
+      io.stderr.write(`${t('intraday.landing_failed', { detail: said(error) })}\n`);
+      pass = { disabled: false, landed: [], kept: readQueue(root, env).entries.map((e) => ({ branch: e.branch, reason: 'landing_failed' })) };
     }
     // The tip turned the routine off along with auto-merge: as a routine turned off here, silent.
     if (pass.disabled) return pass.config.intraday?.enabled === true ? recorded('auto_merge_off', pass) : stop('disabled');
@@ -130,7 +137,8 @@ export async function runIntradayPrompt({ root, config, env = process.env, now =
     }
     if (!prepared.ok) {
       io.stderr.write(`${t('intraday.worktree_failed', { reason: prepared.reason, detail: prepared.detail })}\n`);
-      return recorded('worktree_failed');
+      // Offline is a wait (ruling R34), as a landing fetch that failed: recorded, never notified.
+      return recorded(prepared.reason === 'offline' ? 'offline' : 'worktree_failed');
     }
 
     // The tip's configuration and overlay: the window needs its days, the session
@@ -149,13 +157,21 @@ export async function runIntradayPrompt({ root, config, env = process.env, now =
       if (promptOutsideVault(prepared.path, tip, 'intraday') !== null) return recorded('config_invalid');
       template = intradayTemplate({ vaultRoot: prepared.path, config: tip, lang, packsDir: deps.packsDir });
     } catch (error) {
-      if (!(error instanceof ConfigError) && !(error instanceof RangeError) && typeof error.code !== 'string') throw error;
+      // A configuration that does not load, a time zone Intl rejects, a file that cannot be read; anything else is R30's.
+      const configProblem = error instanceof ConfigError || (error instanceof RangeError && error.code === undefined) || typeof error.syscall === 'string';
+      if (!configProblem) throw error;
       return recorded('config_invalid');
     }
     const lastGoodAt = readIntradayRun(stateDirFor(root, env))?.lastGoodAt ?? null;
     const { since } = intradayWindow({ startDay: tip.intraday.start_day, lastGoodAt, now, tz: tip.vault?.timezone });
     io.stdout.write(renderIntradayPrompt(template, { vaultRoot: root, config: tip, lang, worktree: prepared.path, since, now, packsDir: deps.packsDir }));
     return EXIT.OK;
+  } catch (error) {
+    // Ruling R30: after the lease, an unexpected error still ends in the stop line, never in a
+    // stack trace and a lease that would hold the daily round back for 30 minutes.
+    if (!leased) throw error;
+    io.stderr.write(`${t('intraday.internal_error', { detail: said(error) })}\n`);
+    return recorded('internal_error');
   } finally {
     lock.release();
   }

@@ -16,6 +16,8 @@ export function readIntradayRun(stateDir) {
   }
 }
 
+// Only these move lastGoodAt, where the next window starts: failed and partial (a run the cap of
+// max_meetings cut short, ruling R31) keep it, so the meetings left behind stay inside the window.
 const GOOD = ['captured', 'nothing_new'];
 
 // A rules problem the next run fixes by itself (the fetch failed) waits like a pending check.
@@ -24,7 +26,8 @@ const WAITING = [...WAIT_REASONS, 'fetch_failed'];
 // `kept` ({ branch, reason }[]) is the landing's leftovers; `queued` is their branches and
 // `needsPerson` the `branch:reason` pairs whose reason is not a wait. Each condition is notified
 // once: the outcome one when outcome or reason change, the kept one when the needsPerson set changes.
-// reason 'lock_held' (another run holds the lock and lands the queue) never notifies.
+// reason 'lock_held' (another run holds the lock and lands the queue) and 'offline' (the next run retries,
+// ruling R34) never notify.
 export function recordIntradayRun({ stateDir, machine, env, now = new Date(), outcome, reason = null, landed = [], kept = [], t }) {
   const previous = readIntradayRun(stateDir);
   const queued = kept.map((k) => k.branch);
@@ -40,7 +43,7 @@ export function recordIntradayRun({ stateDir, machine, env, now = new Date(), ou
   };
   ensureStateDir(stateDir);
   writePrivate(join(stateDir, STATE_FILES.LAST_RUN_INTRADAY), `${JSON.stringify(record, null, 2)}\n`);
-  if (reason === 'lock_held') return;
+  if (reason === 'lock_held' || reason === 'offline') return;
   const stopOutcome = outcome === 'connector_missing' || outcome === 'stopped';
   if (stopOutcome && !(previous !== null && previous.outcome === outcome && (previous.reason ?? null) === reason)) {
     notify({ machine, env, text: t(outcome === 'stopped' ? 'intraday.notify_stopped' : 'intraday.notify_connector_missing', { reason: reason ?? '' }) });

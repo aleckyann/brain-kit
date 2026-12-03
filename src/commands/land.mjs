@@ -10,7 +10,8 @@ import { runLanding } from '../landing/land.mjs';
 import { removeLease } from '../intraday/lease.mjs';
 import { recordIntradayRunOf } from '../intraday/run-record.mjs';
 
-const OUTCOMES = ['captured', 'nothing_new', 'connector_missing', 'failed'];
+// partial (ruling R31): the cap of intraday.max_meetings left ended meetings for the next run.
+const OUTCOMES = ['captured', 'nothing_new', 'partial', 'connector_missing', 'failed'];
 
 export async function runLand(argv, io, t, deps = {}) {
   const env = deps.env ?? process.env;

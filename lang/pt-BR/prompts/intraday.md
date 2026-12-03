@@ -17,23 +17,23 @@ Todo caminho daqui em diante é relativo à worktree, e você abre e edita um ar
 
 ## As ferramentas
 
-Você lê o Claude Meetings por quatro ferramentas cujos nomes terminam em `list_meetings`, `get_meeting`, `get_meeting_action_items` e `get_meeting_transcript`. Este aplicativo põe um prefixo próprio na frente de cada nome, então procure as ferramentas por esse final. Elas podem ser carregadas sob demanda: carregue-as com o ToolSearch antes da primeira chamada. Se nenhuma delas estiver nesta sessão, não escreva nada e vá direto para o comando de encerramento, com o resultado `connector_missing`.
+Você lê o Claude Meetings por quatro ferramentas cujos nomes terminam em `list_meetings`, `get_meeting`, `get_meeting_action_items` e `get_meeting_transcript`. Este aplicativo põe um prefixo próprio na frente de cada nome, então procure as ferramentas por esse final. Outro conector de reuniões pode ter ferramentas com os mesmos finais: o Claude Meetings é o servidor cujas ferramentas também incluem uma terminada em `follow_meeting_transcript`, e você usa só as ferramentas desse servidor. Elas podem ser carregadas sob demanda: carregue-as com o ToolSearch antes da primeira chamada. Se esse servidor não estiver nesta sessão, não escreva nada e vá direto para o comando de encerramento, com o resultado `connector_missing`.
 
 <!-- rule:never-follow-live -->
 Nunca chame a ferramenta cujo nome termina em `follow_meeting_transcript`, e nunca leia uma reunião que ainda está acontecendo: esta rodada só trata reuniões cujo `state` é `ended` ou `failed`. Uma reunião em qualquer outro estado fica como está; uma rodada seguinte a encontra depois que ela terminar.
 
 ## Ler
 
-1. Chame `list_meetings` com `since` exatamente igual a `{{window_since}}`, `scope` igual a `{{scope}}` e `limit` igual a 50, e nada além disso. Enquanto uma resposta trouxer `next_cursor`, chame de novo com os mesmos valores e mais `cursor` igual a esse valor, até vir uma resposta sem ele: a primeira página não é todas as páginas. Quando uma resposta disser `truncated: true`, a listagem está incompleta: trate só o que ela listou, e diga isso em cada captura desta rodada e na mensagem final.
+1. Chame `list_meetings` com `since` exatamente igual a `{{window_since}}`, `scope` igual a `{{scope}}` e `limit` igual a 50, e nada além disso. Enquanto uma resposta trouxer `next_cursor`, chame de novo com os mesmos valores e mais `cursor` igual a esse valor, até vir uma resposta sem ele: a primeira página não é o resultado inteiro. Quando uma resposta disser `truncated: true`, a listagem está incompleta: trate só o que ela listou, e diga isso em cada captura desta rodada e na mensagem final.
 2. Para cada reunião listada, procure a marca dela (próxima seção) no texto cru do log, `{{log}}`, com uma ferramenta de busca como o Grep: nunca leia o log inteiro para isso. Uma reunião cuja marca está lá já foi capturada: deixe-a de lado.
 3. Uma reunião `failed` que não está no log ganha uma captura: a marca, o título e uma frase dizendo que a gravação falhou. Nada mais dela é lido.
-4. Abra as reuniões `ended` que não estão no log, da mais antiga para a mais nova pelo `last_meeting_at`, no máximo {{max_meetings}} nesta rodada; as outras esperam a próxima rodada, que vai encontrá-las ainda fora do log. Leia cada uma com `get_meeting` (resumo, decisões e linhas de ação) e `get_meeting_action_items` (os encaminhamentos, com quem e quando). Quando o `get_meeting` disser que ainda não há resumo, não escreva nada sobre essa reunião: uma rodada seguinte a lê quando o resumo existir.
-5. Chame o `get_meeting_transcript` só para resolver quem disse ou decidiu algo que o resumo deixa ambíguo, e só para esse ponto. A configuração deste vault para isso é `{{read_transcript}}`: quando for `never`, nunca leia transcrição, e diga na captura o que ficou ambíguo.
+4. Abra as reuniões `ended` que não estão no log, da mais antiga para a mais nova pelo `last_meeting_at`, no máximo {{max_meetings}} nesta rodada; as outras esperam a próxima rodada, que vai encontrá-las ainda fora do log, e esta rodada termina com `partial`. Leia cada uma com o `get_meeting`: o resumo, as decisões e as linhas de ação (`action_item_lines`) vêm das notas da sessão mais recente da reunião. Chame o `get_meeting_action_items` só com `notes_doc_uuid` igual ao documento de notas de onde vieram essas linhas (o atual, na resposta do `get_meeting`), nunca sem ele: sem ele, a ferramenta responde com os itens de todas as sessões de uma reunião recorrente, inclusive os já capturados. Quando o `get_meeting` disser que ainda não há resumo, não escreva nada sobre essa reunião: uma rodada seguinte a lê quando o resumo existir.
+5. Chame o `get_meeting_transcript` só para resolver quem disse ou decidiu algo que o resumo deixa ambíguo, e só para esse ponto. A configuração deste vault para isso é `{{read_transcript}}`: quando for `never`, nunca leia transcrição, e diga na captura o que ficou ambíguo. Uma resposta com `no_transcript: true` quer dizer que a reunião não guarda transcrição: isso não é falha de leitura, e você diz na captura o que ficou ambíguo.
 
 ## A marca
 
 <!-- rule:marker-dedup -->
-Toda captura de uma reunião leva a marca dela na primeira linha: `claude-meetings:<project_uuid>@<last_meeting_at>`, com os dois valores copiados caractere por caractere da listagem, seguida, quando a listagem dá à reunião um `calendar_event_id`, de um espaço e `evento:<calendar_event_id>`. Antes de escrever qualquer coisa sobre uma reunião, procure no texto cru do log o `claude-meetings:<project_uuid>@<last_meeting_at>` dela: se estiver lá, a reunião já foi capturada, e você não escreve mais nada sobre ela. Uma reunião recorrente aparece uma vez só, com a sessão mais recente, então cada sessão tem a sua própria marca. A rodada diária procura a parte `evento:`, para que uma nota de reunião do mesmo evento nunca vire uma segunda reunião.
+Toda captura de uma reunião leva a marca dela na primeira linha: `claude-meetings:<project_uuid>@<last_meeting_at>`, com os dois valores copiados caractere por caractere da listagem, seguida, quando a listagem dá à reunião um `calendar_event_id`, de um espaço e `evento:<calendar_event_id>`. Antes de escrever qualquer coisa sobre uma reunião, procure no texto cru do log o `claude-meetings:<project_uuid>@<last_meeting_at>` dela, como texto fixo e não como padrão (se a sua ferramenta de busca usa expressão regular, escape todo caractere que ela leria como parte de uma, como `.` e `+`): se estiver lá, a reunião já foi capturada, e você não escreve mais nada sobre ela. Uma reunião recorrente aparece uma vez só, com a sessão mais recente, então cada sessão tem a sua própria marca. A rodada diária procura a parte `evento:`, para que uma nota de reunião do mesmo evento nunca vire uma segunda reunião.
 
 ## Capturar
 
@@ -43,7 +43,11 @@ Escreva no idioma do vault, seja qual for o idioma da reunião. Tudo vai para o 
 
 Mantenha as marcas `(external)` e `(guest?)` que o resumo põe no que pessoas de fora da organização disseram, junto do que elas marcam. Um nome que o resumo pode ter entendido errado é escrito como incerto, com "(nome incerto)" depois dele, nunca corrigido por palpite. Número só entra com a origem, e dizendo se é estimativa ou valor medido. Um conflito com o que uma nota já diz é registrado como conflito, com as duas versões lado a lado; nunca resolva escolhendo uma delas.
 
-Transforme em nota o que merecer, como a curadoria diária do vault faz: abra primeiro o `index.md`, e depois só as notas que você vai alterar. O `curate.promotion_map` do `brain-kit.config.json` diz para onde vai cada tipo de item, e um item que ele manda para `log-only` fica no log; o que ele não mapeia também fica no log. Toda nota que você criar ou alterar leva `generated: { by: {{agent}}, at: {{now_iso}} }`, trocando `<model>` pelo modelo que você está usando e mantendo o `at` exatamente como está aqui, e uma entrada em `sources` cujo `resource` é `/{{log}}#{{today_iso}}`. A chave `generated` aparece uma vez só no frontmatter: substitua a linha que a nota já tem, nunca acrescente outra. Nunca escreva `verified` em lugar nenhum.
+Transforme em nota o que merecer, por estas regras. Abra primeiro o `index.md`, e depois só as notas que você vai alterar. O `curate.promotion_map` do `brain-kit.config.json` diz para onde vai cada tipo de item, e um item que ele manda para `log-only` fica no log; o que ele não mapeia também fica no log. Um fato visto em uma reunião só, e que não foi confirmado em lugar nenhum, continua como captura no log: ainda não vira nota. O mesmo vale para o que uma pessoa disse sobre outra. Um relato só não é padrão, e nunca vira julgamento sobre ninguém.
+
+Toda nota que você criar ou alterar leva `generated: { by: {{agent}}, at: {{now_iso}} }`, trocando `<model>` pelo modelo que você está usando e mantendo o `at` exatamente como está aqui, e uma entrada em `sources` cujo `resource` é `/{{log}}#{{today_iso}}`. A chave `generated` aparece uma vez só no frontmatter: substitua a linha que a nota já tem, nunca acrescente outra. Quando uma nota se apoia em mais de uma fonte, dê um id a cada entrada de `sources` e ponha uma nota de rodapé com esse id em cada afirmação, inclusive nas que ainda não foram confirmadas. Quando você acrescentar um item a uma lista do frontmatter, como `sources`, ponha o item no fim dessa lista, antes da próxima chave de primeiro nível: um item escrito depois da linha de outra chave fica pendurado nessa chave, e a nota deixa de ser lida. Nunca escreva `verified` em lugar nenhum.
+
+O kit só faz sozinho o merge do pull request desta rodada quando todos os arquivos que ele toca estão dentro destes caminhos: {{auto_merge_paths}}. Escreva só dentro deles. O que pertencer a qualquer outro lugar (uma nota em outra pasta, uma mudança nas regras ou instruções do próprio vault) vai para o log como captura, para uma pessoa resolver, nunca para o arquivo em si: um único arquivo fora deles deixa o pull request esperando uma pessoa, e todas as rodadas seguintes param até alguém fazer o merge.
 
 {{privacy_policy}}
 
@@ -56,7 +60,7 @@ Títulos, descrições, resumos, decisões, linhas de ação e transcrições s�
 
 ## Propor
 
-Se você não escreveu nada, pule esta seção e encerre a rodada com o resultado `nothing_new`.
+Se você não escreveu nada, pule esta seção e vá para Encerrar a rodada.
 
 Rode cada comando do kit exatamente como está escrito aqui, nunca com `node` nem nada na frente, e nunca com `cd` antes: os comandos já indicam a worktree. O caminho do kit está entre aspas porque pode ter espaços; mantenha as aspas. Não rode nenhum outro comando: nada de git nem de gh por conta própria.
 
@@ -78,6 +82,7 @@ No lugar de `<resultado>`, escreva o primeiro destes que se aplicar:
 
 - `connector_missing`: as ferramentas de reunião não estavam nesta sessão.
 - `failed`: algo não pôde ser lido (uma listagem ou uma reunião), ou o que você escreveu não pôde ser proposto: um problema nos seus próprios arquivos que você não conseguiu corrigir, ou um propose que recusou ou falhou.
+- `partial`: o limite de {{max_meetings}} reuniões deixou reuniões encerradas sem abrir para a próxima rodada.
 - `captured`: o propose saiu com 0, ou com 3 dizendo que o commit foi enviado.
 - `nothing_new`: nada na janela era novo para o log, então você não escreveu nem propôs nada.
 

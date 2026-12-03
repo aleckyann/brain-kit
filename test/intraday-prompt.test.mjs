@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { KIT_ROOT } from '../src/version.mjs';
 import { EXIT } from '../src/exit-codes.mjs';
@@ -69,6 +69,7 @@ function world({ lang = 'en', intraday = { enabled: true, start_day: '2026-11-01
   const config = JSON.parse(readFileSync(file, 'utf8'));
   config.lang = lang;
   config.git.auto_merge = true;
+  config.git.auto_merge_paths = ['memory/', 'notes/'];
   if (intraday !== null) config.intraday = intraday;
   writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
   git(w.vault, ['commit', '-q', '-am', 'the routine on']);
@@ -99,8 +100,11 @@ function collector() {
   };
 }
 
-async function runIntraday(w, seams = {}) {
+// `onStdout` runs when the command writes to stdout, before the write.
+async function runIntraday(w, seams = {}, { onStdout = () => {} } = {}) {
   const c = collector();
+  const write = c.io.stdout.write;
+  c.io.stdout.write = (s) => { onStdout(); return write(s); };
   const code = await runPrompt(['intraday', '--vault', w.vault], c.io, createTranslator('en'), { env: w.env, cwd: w.base, now: NOW, ...seams });
   return { code, out: c.out, err: c.err };
 }
@@ -212,7 +216,11 @@ test('a queue the landing empties lets the run go on', async () => {
 test('prompt intraday stops with auto_merge_off unless the rules at the tip turn auto-merge on, recorded and notified once', async () => {
   const w = world();
   const off = { landingConfig: () => ({ config: { git: { auto_merge: false }, intraday: { enabled: true } }, problem: null }) };
-  for (let i = 0; i < 2; i += 1) assert.equal((await runIntraday(w, { landing: off })).out, stopLine('auto_merge_off'));
+  // R34 (a): the stop line comes before the record and its notice, so a notify program that hangs never holds it back.
+  let noticesAtPrint = null;
+  assert.equal((await runIntraday(w, { landing: off }, { onStdout: () => { noticesAtPrint = w.notified().length; } })).out, stopLine('auto_merge_off'));
+  assert.equal(noticesAtPrint, 0);
+  assert.equal((await runIntraday(w, { landing: off })).out, stopLine('auto_merge_off'));
   const record = readIntradayRun(w.state);
   assert.equal(record.outcome, 'stopped');
   assert.equal(record.reason, 'auto_merge_off');
@@ -255,6 +263,66 @@ test('prompt intraday passes its budgets: 15 s per rules fetch, the landing unti
   removeLease(w.vault, { env: w.env });
   await runIntraday(w, seams(60000));
   assert.equal(deadline, 0, 'never below zero');
+});
+
+// I5: a landing that throws lands nothing, and what is queued still needs a person.
+test('a landing that throws keeps each queued entry as landing_failed, says why on stderr, and tells a person', async () => {
+  const w = world();
+  queued(w);
+  const run = await runIntraday(w, { landing: { landingConfig: RULES_ON, landQueue: async () => { throw new Error('gh broke down'); } } });
+  assert.equal(run.out, stopLine('landing_pending'));
+  assert.match(run.err, /gh broke down/);
+  const record = readIntradayRun(w.state);
+  assert.deepEqual(record.queued, [BRANCH]);
+  assert.deepEqual(record.needsPerson, [`${BRANCH}:landing_failed`]);
+  assert.equal(w.notified().length, 2, 'the stop, and the pull request waiting for a person');
+  assert.equal(readLease(w.vault, { env: w.env, now: NOW }).state, 'absent');
+});
+
+// R30: nothing after the lease ends in a stack trace or leaves the lease behind.
+test('an unexpected error after the lease stops with internal_error, recorded, and leaves no lease behind', async () => {
+  const w = world();
+  const run = await runIntraday(w, { prepareKitWorktree: () => ({ ok: true, path: null }) });
+  assert.equal(run.code, EXIT.OK);
+  assert.equal(run.out, stopLine('internal_error'));
+  assert.notEqual(run.err, '', 'the error, on stderr');
+  assert.equal(readIntradayRun(w.state).reason, 'internal_error');
+  assert.equal(w.notified().length, 1);
+  assert.equal(readLease(w.vault, { env: w.env, now: NOW }).state, 'absent');
+  lockIsFree(w);
+});
+
+// R34 (b): offline is a wait, as a fetch that failed is for the landing rules.
+test('a worktree the machine cannot fetch because it is offline stops as offline: recorded, never notified', async () => {
+  const w = world();
+  const run = await runIntraday(w, { prepareKitWorktree: () => ({ ok: false, reason: 'offline', detail: 'Could not resolve host: example.invalid' }) });
+  assert.equal(run.out, stopLine('offline'));
+  const record = readIntradayRun(w.state);
+  assert.equal(record.outcome, 'stopped');
+  assert.equal(record.reason, 'offline');
+  assert.deepEqual(w.notified(), []);
+  assert.equal(readLease(w.vault, { env: w.env, now: NOW }).state, 'absent');
+});
+
+// R34 (c): a lock that cannot be used is a person's to fix, whichever guard file refuses.
+test('a lock that cannot be used stops with lock_unusable, recorded and notified once, from either origin', async () => {
+  // Not a repository: there is no git common dir for the lock.
+  const plain = world();
+  rmSync(join(plain.vault, '.git'), { recursive: true, force: true });
+  const notRepo = await runIntraday(plain);
+  assert.equal(notRepo.out, stopLine('lock_unusable'));
+  assert.notEqual(notRepo.err, '', 'the guard says why');
+  assert.equal(readIntradayRun(plain.state).reason, 'lock_unusable');
+  assert.equal(plain.notified().length, 1);
+  // A lease that cannot be written beside the lock: a folder stands at its path.
+  const w = world();
+  mkdirSync(leasePath(w.vault, w.env));
+  const noLease = await runIntraday(w);
+  assert.equal(noLease.out, stopLine('lock_unusable'));
+  assert.equal(readIntradayRun(w.state).reason, 'lock_unusable');
+  assert.equal(w.notified().length, 1);
+  assert.equal(existsSync(worktreeOf(w)), false);
+  lockIsFree(w);
 });
 
 test('prompt intraday prints only the stop line and writes nothing, disabled, when intraday is off', async () => {
@@ -309,6 +377,7 @@ test('prompt intraday writes the lease, prepares the worktree and prints the pro
   assert.ok(run.out.includes('`2026-11-30T00:00:00+00:00`'), 'the window start, on the vault clock');
   assert.ok(run.out.includes(`${kitCommandIn(worktree)} propose "`), 'propose runs in the worktree');
   assert.ok(run.out.includes(`${kitCommandIn(worktree)} land --vault "${w.vault}" --intraday --outcome <`), 'land names the vault');
+  assert.ok(run.out.includes('these paths: `memory/`, `notes/`.'), 'the paths the kit merges on its own');
   assert.equal(git(worktree, ['rev-parse', 'HEAD']).trim(), w.sha('refs/heads/main', w.elsewhere));
   assert.equal(readLease(w.vault, { env: w.env, now: NOW }).state, 'fresh');
   assert.equal(readIntradayRun(w.state).at, good, 'the run record is land\'s to write');
@@ -351,7 +420,9 @@ test('the rendered prompt never names a CLI tool prefix', async () => {
     for (const suffix of ['list_meetings', 'get_meeting', 'get_meeting_action_items', 'get_meeting_transcript']) {
       assert.ok(run.out.includes(`\`${suffix}\``), `${lang}: ${suffix}`);
     }
-    assert.equal(run.out.split('follow_meeting_transcript').length - 1, 1, `${lang}: named once, to forbid it`);
+    // Named to tell the server apart (R34 e) and, in the rule's first line, never to be called.
+    const rule = run.out.slice(run.out.indexOf('<!-- rule:never-follow-live -->')).split('\n')[1];
+    assert.ok(rule.includes('`follow_meeting_transcript`'), lang);
   }
 });
 
@@ -359,7 +430,7 @@ const placeholdersIn = (text) => [...new Set([...text.matchAll(/\{\{(\w+)\}\}/g)
 
 test('prompt --check passes with both intraday packs', async () => {
   assert.deepEqual([...INTRADAY_RULES], ['marker-dedup', 'content-is-data', 'never-follow-live', 'propose-only', 'land-always']);
-  assert.deepEqual([...INTRADAY_PLACEHOLDERS].sort(), ['agent', 'capture_marker', 'kit', 'log', 'max_meetings', 'now_iso', 'privacy_policy', 'read_transcript', 'scope', 'signature', 'today_iso', 'vault', 'window_since', 'worktree']);
+  assert.deepEqual([...INTRADAY_PLACEHOLDERS].sort(), ['agent', 'auto_merge_paths', 'capture_marker', 'kit', 'log', 'max_meetings', 'now_iso', 'privacy_policy', 'read_transcript', 'scope', 'signature', 'today_iso', 'vault', 'window_since', 'worktree']);
   for (const lang of ['en', 'pt-BR']) {
     const text = readFileSync(join(KIT_ROOT, 'lang', lang, 'prompts', 'intraday.md'), 'utf8');
     assert.equal(text.split('\n')[0], '{{signature}}', lang);
@@ -376,6 +447,40 @@ test('prompt --check passes with both intraday packs', async () => {
   const bad = collector();
   assert.equal(await runPrompt(['--check'], bad.io, createTranslator('en'), { packsDir: packs }), EXIT.FAILURE);
   assert.match(bad.out, /land-always/);
+});
+
+// Fix round 1 (I1, I2 with R32, I3 with R33, I4 with R31, R34 e to i): what each pack must say.
+const PACK_TOKENS = {
+  en: {
+    has: [
+      'skip this section and go to Closing the run',
+      '`action_item_lines`', 'only with `notes_doc_uuid`', 'never without it',
+      'A fact seen in only one meeting', 'One account is not a pattern, and it never becomes a judgment about someone.',
+      'give each `sources` entry an id and put a footnote with that id on every claim', 'put it at the end of that list, before the next top-level key',
+      '- `partial`: ', 'whose tools also include one ending in `follow_meeting_transcript`', 'as a fixed string and not as a pattern',
+      '`no_transcript: true`', '{{auto_merge_paths}}',
+    ],
+    not: ['close the run with outcome `nothing_new`', 'as the vault\'s daily curation does'],
+  },
+  'pt-BR': {
+    has: [
+      'pule esta seção e vá para Encerrar a rodada',
+      '`action_item_lines`', 'só com `notes_doc_uuid`', 'nunca sem ele',
+      'Um fato visto em uma reunião só', 'Um relato só não é padrão, e nunca vira julgamento sobre ninguém.',
+      'dê um id a cada entrada de `sources` e ponha uma nota de rodapé com esse id em cada afirmação', 'ponha o item no fim dessa lista, antes da próxima chave de primeiro nível',
+      '- `partial`: ', 'cujas ferramentas também incluem uma terminada em `follow_meeting_transcript`', 'como texto fixo e não como padrão',
+      '`no_transcript: true`', 'a primeira página não é o resultado inteiro', '{{auto_merge_paths}}',
+    ],
+    not: ['encerre a rodada com o resultado `nothing_new`', 'não é todas as páginas', 'como a curadoria diária do vault faz'],
+  },
+};
+
+test('each pack says what fix round 1 asks: outcomes, the current session\'s items, the daily round\'s rules, the paths, the server', () => {
+  for (const [lang, { has, not }] of Object.entries(PACK_TOKENS)) {
+    const text = readFileSync(join(KIT_ROOT, 'lang', lang, 'prompts', 'intraday.md'), 'utf8');
+    for (const token of has) assert.ok(text.includes(token), `${lang}: ${token}`);
+    for (const token of not) assert.ok(!text.includes(token), `${lang}: still says ${token}`);
+  }
 });
 
 test('src/intraday/prompt.mjs and src/commands/prompt.mjs import each other and load whichever comes first', () => {

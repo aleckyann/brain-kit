@@ -138,9 +138,10 @@ export const BRIEFING_PLACEHOLDERS = Object.freeze([
 // (`-C`), where the session works; `vault` is the vault as one bash word, for
 // the closing `land --vault`; `window_since` is where the window starts, on the
 // vault's clock; `scope`, `read_transcript` and `max_meetings` are the
-// intraday settings as the session uses them.
+// intraday settings as the session uses them; `auto_merge_paths` lists where it
+// may write and still land on its own (ruling R34).
 export const INTRADAY_PLACEHOLDERS = Object.freeze([
-  'signature', 'kit', 'vault', 'worktree', 'window_since', 'today_iso', 'now_iso', 'log', 'capture_marker', 'agent', 'scope', 'read_transcript', 'max_meetings', PRIVACY_PLACEHOLDER,
+  'signature', 'kit', 'vault', 'worktree', 'window_since', 'today_iso', 'now_iso', 'log', 'capture_marker', 'agent', 'scope', 'read_transcript', 'max_meetings', 'auto_merge_paths', PRIVACY_PLACEHOLDER,
 ]);
 const PLACEHOLDERS_BY_PROMPT = Object.freeze({ curate: KNOWN_PROMPT_PLACEHOLDERS, briefing: BRIEFING_PLACEHOLDERS, intraday: INTRADAY_PLACEHOLDERS });
 function promptPlaceholders(name) {
@@ -486,8 +487,10 @@ export function intradayTemplate({ vaultRoot, config, lang, packsDir = join(KIT_
 // `vaultRoot` is only what `land --vault` names. The privacy policy is in `lang`.
 export function renderIntradayPrompt(template, { vaultRoot, config, lang, worktree, since, now, packsDir = join(KIT_ROOT, 'lang') }) {
   const defaults = defaultsFor(packsDir, lang);
+  const t = createTranslator(lang);
   const setting = (key) => config?.intraday?.[key] ?? defaults.intraday[key];
   const clock = vaultClock(now, config?.vault?.timezone);
+  const paths = Array.isArray(config?.git?.auto_merge_paths) ? config.git.auto_merge_paths : [];
   return render(template, {
     signature: signatureFor(config, defaults, 'intraday'),
     kit: kitCommandIn(worktree),
@@ -502,7 +505,8 @@ export function renderIntradayPrompt(template, { vaultRoot, config, lang, worktr
     scope: setting('scope'),
     read_transcript: setting('read_transcript'),
     max_meetings: setting('max_meetings'),
-    [PRIVACY_PLACEHOLDER]: privacyPolicyFor({ vaultRoot, config, t: createTranslator(lang) }),
+    auto_merge_paths: paths.length > 0 ? paths.map((path) => `\`${path}\``).join(', ') : t('intraday.no_auto_merge_paths'),
+    [PRIVACY_PLACEHOLDER]: privacyPolicyFor({ vaultRoot, config, t }),
   });
 }
 
