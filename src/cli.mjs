@@ -15,6 +15,7 @@ import { runUpdate } from './commands/update.mjs';
 import { runSync } from './commands/sync.mjs';
 import { runMachine } from './commands/machine.mjs';
 import { runVerify } from './commands/verify.mjs';
+import { runLand } from './commands/land.mjs';
 import { runPropose } from './commands/propose.mjs';
 import { runPrompt } from './commands/prompt.mjs';
 import { runWatermark } from './commands/watermark.mjs';
@@ -64,6 +65,7 @@ export const BUILTIN_COMMANDS = new Map([
   ['sync', (argv, io, t) => runSync(argv, io, t)],
   ['machine', (argv, io, t) => runMachine(argv, io, t)],
   ['verify', (argv, io, t) => runVerify(argv, io, t)],
+  ['land', (argv, io, t) => runLand(argv, io, t)],
   ['propose', (argv, io, t) => runPropose(argv, io, t, { walkVault })],
   ['prompt', (argv, io, t) => runPrompt(argv, io, t)],
   ['watermark', (argv, io, t) => runWatermark(argv, io, t)],

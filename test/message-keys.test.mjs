@@ -201,6 +201,7 @@ function allSites() {
     ...extractTranslatorCallSites(readSrc('src/commands/machine.mjs'), 'src/commands/machine.mjs'),
     ...extractTranslatorCallSites(readSrc('src/commands/verify.mjs'), 'src/commands/verify.mjs'),
     ...extractTranslatorCallSites(readSrc('src/commands/propose.mjs'), 'src/commands/propose.mjs'),
+    ...extractTranslatorCallSites(readSrc('src/commands/land.mjs'), 'src/commands/land.mjs'),
     ...extractTranslatorCallSites(readSrc('src/commands/watermark.mjs'), 'src/commands/watermark.mjs'),
     ...extractTranslatorCallSites(readSrc('src/commands/preflight.mjs'), 'src/commands/preflight.mjs'),
     ...extractTranslatorCallSites(readSrc('src/commands/schedule.mjs'), 'src/commands/schedule.mjs'),

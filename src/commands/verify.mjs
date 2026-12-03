@@ -93,7 +93,7 @@ import {
 
 const ROOT_INDEX = 'index.md';
 const RESERVED = Object.freeze(['index.md', 'log.md']);
-const GH_FILE_LIMIT = 100;
+export const GH_FILE_LIMIT = 100;
 // A gh that hangs (no network, a prompt nobody answers) is given up on.
 const GH_TIMEOUT_MS = 120000;
 const TMP_MARK = '.brain-kit-tmp-';

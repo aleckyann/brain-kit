@@ -47,6 +47,7 @@ const COMMANDS = {
   sync: ['sync'],
   machine: ['machine', 'show'],
   verify: ['verify', '--pr', '1'],
+  land: ['land'],
   watermark: ['watermark', 'show'],
   preflight: ['preflight'],
   update: ['update'],

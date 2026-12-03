@@ -17,6 +17,8 @@
 //     login) or `hang` (it does not finish in time); FAKE_GH_AUTH_OK_HOST
 //     names the one host it answers for, and it exits 1 for any other, as a
 //     gh holding a stale account does.
+//     With FAKE_GH_LAND (a JSON file, see ./fake-gh-land.mjs) `pr view` and
+//     `pr merge` are answered from it, per branch.
 //     Each call also
 //     records its working directory and the git and prompt variables it saw. `absentPath()` is a PATH with the real git and no gh at
 //     all, so a gh installed on this machine can never answer a test.
@@ -58,6 +60,18 @@ if (isCreate) {
 }
 const before = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
 fs.appendFileSync(log, JSON.stringify(entry) + '\\n');
+// FAKE_GH_LAND: JSON file, per branch { views: [payloads served in order, the last repeating], merge: { status, stderr } }.
+if (process.env.FAKE_GH_LAND && args[0] === 'pr' && (isView || args[1] === 'merge')) {
+  const spec = JSON.parse(fs.readFileSync(process.env.FAKE_GH_LAND, 'utf8'))[args[2]];
+  if (!spec) { process.stderr.write('no pull requests found for branch "' + args[2] + '"\\n'); process.exit(1); }
+  if (isView) {
+    const served = before.filter((e) => e.args[0] === 'pr' && e.args[1] === 'view' && e.args[2] === args[2]).length;
+    process.stdout.write(JSON.stringify(spec.views[Math.min(served, spec.views.length - 1)]) + '\\n');
+    process.exit(0);
+  }
+  if (spec.merge.stderr) process.stderr.write(spec.merge.stderr);
+  process.exit(spec.merge.status);
+}
 if (isAuth) {
   const at = args.indexOf('--hostname');
   const host = at === -1 ? null : args[at + 1];
