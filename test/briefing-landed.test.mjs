@@ -81,28 +81,64 @@ test('landed never throws on an unreadable log', () => {
   if (process.getuid?.() !== 0) assert.match(got.problem, /^unreadable:/);
 });
 
-test('prompt briefing writes the cursor and the next briefing starts after it', async () => {
-  const r = repo();
+function promptWorld() {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'bk-landed-vault-')));
   const vault = join(base, 'vault');
   const env = { ...process.env, BRAIN_KIT_STATE_DIR: join(base, 'state'), HOME: join(base, 'home'), TZ: 'UTC' };
   mkdirSync(join(base, 'home'));
   const init = spawnSync(process.execPath, [join(KIT_ROOT, 'bin', 'brain-kit.mjs'), 'init', vault, '--yes', '--lang', 'en'], { encoding: 'utf8', env, cwd: base });
   assert.equal(init.status, 0, init.stdout + init.stderr);
-  void r;
-  appendLanded(vault, rec(5, '2026-12-02T09:00:00.000Z'));
+  const cursorFile = join(base, 'state', 'briefing-cursor.json');
   const run = async (now) => {
     let out = '';
     const io = { stdout: { write: (c) => { out += c; return true; } }, stderr: { write: () => true } };
     await runPrompt(['briefing', '--vault', vault], io, createTranslator('en'), { cwd: base, env, now, facts: { findExecutable: () => null } });
     return out;
   };
-  const first = await run(NOW);
+  return { base, vault, env, cursorFile, run };
+}
+
+test('prompt briefing writes the cursor and the next briefing starts after it', async () => {
+  const w = promptWorld();
+  appendLanded(w.vault, rec(5, '2026-12-02T09:00:00.000Z'));
+  const first = await w.run(NOW);
   assert.ok(first.includes('curation 5'));
-  const cursor = JSON.parse(readFileSync(join(base, 'state', 'briefing-cursor.json'), 'utf8'));
-  assert.equal(cursor.landedUntil, NOW.toISOString());
-  assert.ok(existsSync(join(base, 'state', 'briefing-cursor.json')));
-  const second = await run(new Date('2026-12-03T12:00:00Z'));
+  assert.equal(JSON.parse(readFileSync(w.cursorFile, 'utf8')).landedUntil, NOW.toISOString());
+  // Inside 24 hours of the record: only the cursor can exclude it.
+  const second = await w.run(new Date('2026-12-02T20:00:00Z'));
   assert.ok(!second.includes('curation 5'));
-  assert.ok(loadConfig(vault).briefing.blocks.includes('landed'));
+  assert.ok(loadConfig(w.vault).briefing.blocks.includes('landed'));
+});
+
+test('a corrupt line does not freeze the cursor', async () => {
+  const w = promptWorld();
+  appendLanded(w.vault, rec(5, '2026-12-02T09:00:00.000Z'));
+  appendFileSync(landedLogPath(w.vault, ENV), 'not json\n');
+  assert.ok((await w.run(NOW)).includes('curation 5'));
+  assert.ok(existsSync(w.cursorFile));
+  assert.ok(!(await w.run(new Date('2026-12-02T20:00:00Z'))).includes('curation 5'));
+});
+
+test('an unreadable log holds the cursor', async (t) => {
+  if (process.getuid?.() === 0) return t.skip('root reads anything');
+  const w = promptWorld();
+  appendLanded(w.vault, rec(5, '2026-12-02T09:00:00.000Z'));
+  const file = landedLogPath(w.vault, ENV);
+  chmodSync(file, 0o000);
+  try {
+    await w.run(NOW);
+  } finally {
+    chmodSync(file, 0o600);
+  }
+  assert.ok(!existsSync(w.cursorFile));
+});
+
+test('a vault whose block list lacks landed writes no cursor', async () => {
+  const w = promptWorld();
+  const file = join(w.vault, 'brain-kit.config.json');
+  const config = JSON.parse(readFileSync(file, 'utf8'));
+  config.briefing.blocks = config.briefing.blocks.filter((id) => id !== 'landed');
+  writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
+  await w.run(NOW);
+  assert.ok(!existsSync(w.cursorFile));
 });

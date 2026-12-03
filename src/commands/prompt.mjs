@@ -657,7 +657,7 @@ function runBriefing(io, { startDir, env, now, packsDir, deps }) {
     const facts = briefingFacts({ root, config, machine, stateDir, now, env, deps: deps.facts ?? {} });
     const resolved = briefingBlocks(config, root);
     problems = resolved.problems;
-    if (facts.landed.problem === null && resolved.blocks.some((block) => block.id === 'landed')) landedUntil = now.toISOString();
+    if (!String(facts.landed.problem).startsWith('unreadable:') && resolved.blocks.some((block) => block.id === 'landed')) landedUntil = now.toISOString();
     if (resolved.blocks.some((block) => block.id === 'questions')) selection = selectQuestions(facts.questions, briefingLimits(config).maxQuestions);
     const log = config.taxonomy?.log ?? defaultsFor(packsDir, lang).taxonomy.log;
     const blocksText = renderBlocks({ ...resolved, facts, config, root, t, kit: kitCommandIn(root), log, selection });
@@ -685,7 +685,7 @@ function runBriefing(io, { startDir, env, now, packsDir, deps }) {
     }
   }
 
-  // The cursor moves only when the landed block was shown and read whole.
+  // The cursor moves once the landed block was shown, unless the log itself could not be read (records may have been missed).
   if (landedUntil !== null) {
     try {
       mkdirSync(stateDir, { recursive: true });
