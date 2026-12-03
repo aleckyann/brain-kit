@@ -30,14 +30,24 @@
 //       only for what a person must act on, once per change. --check lands
 //       nothing: it only says what the queue holds
 //    5. sync in process, under the round's lock; diverged: 1; postponed: 75;
-//       a lost network to the remote: 69 (sync_offline); failed: 1
+//       a lost network to the remote: 69 (sync_offline); failed: 1. With
+//       curate.worktree (read like curate.network_min_wait_ms, from the
+//       vault's working tree as it is), step `worktree` instead: the kit's
+//       own worktree at the default branch's fetched tip (src/worktree.mjs,
+//       spec part B); offline: 69 (sync_offline); any other failure: 1
+//       (sync_failed). The round then works there (git, the model, its
+//       configuration and prompt, the user-rule mirror, the round record,
+//       the snapshot, the cleanup, the leftovers), never in the vault's
+//       working tree, while its state, lock, watermark and the transcripts
+//       source's {vault} stay the vault's
 //    6. only now load the configuration and check the prompt it names and
 //       the allow rules it adds (one that grants a path or command tool
 //       with no scope: exit 2), so a synced configuration is what runs
 //       (incident 14/09/2026)
 //    7. the window from the watermark; a mark in the future: exit 1 naming
 //       `brain-kit watermark reopen`; nothing open: exit 0
-//    8. a dirty tree: exit 75 naming every file
+//    8. a dirty tree: exit 75 naming every file (not with curate.worktree:
+//       step 5 left the worktree clean, and the vault is not the round's)
 //    9. the round's own snapshot
 //   10. the CLI is a real program; not: exit 1, after reinstalling a launcher
 //       stub an npm install left behind when it is safe to (src/guards/
@@ -166,6 +176,7 @@ import { landQueue } from '../landing/land.mjs';
 import { readQueue } from '../landing/queue.mjs';
 import { WAIT_REASONS } from '../landing/verdict.mjs';
 import { LEASE_TTL_MS, readLease } from '../intraday/lease.mjs';
+import { prepareKitWorktree } from '../worktree.mjs';
 
 const ROOT_INDEX = 'index.md';
 // How often a round waiting on the meeting routine's lease looks again.
@@ -540,6 +551,18 @@ function networkMinWait(root) {
     return Number.isInteger(value) && value >= 0 ? value : undefined;
   } catch {
     return undefined;
+  }
+}
+
+// curate.worktree (spec part B), read the same way, from the configuration as
+// it is in the vault's working tree: where the round works must be known
+// before it syncs or prepares anything. A file that cannot be read keeps the
+// round where it always worked, in the vault.
+function worksInWorktree(root) {
+  try {
+    return loadConfig(root).curate?.worktree === true;
+  } catch {
+    return false;
   }
 }
 
@@ -1085,6 +1108,11 @@ export async function runCurate(argv, io, t, deps = {}) {
     return EXIT.USAGE;
   }
   const stateDir = stateDirFor(root, env);
+  // Where the round's git work happens and its model runs: the vault itself,
+  // or with curate.worktree the kit's own worktree, set at step 5. State,
+  // lock, machine, last-run, incidents, watermark, digests, the landing queue
+  // and the transcripts source's {vault} always stay `root`'s.
+  let work = root;
   const started = Date.now();
   const logFile = join(stateDir, STATE_FILES.LOG_DIR, `curate-${localIsoDate(now)}.log`);
   const writesState = !parsed.dry;
@@ -1358,57 +1386,81 @@ export async function runCurate(argv, io, t, deps = {}) {
       }
     }
 
-    // 5. Sync, under the lock this round holds.
-    onStep('sync');
-    const outcome = {};
-    // Git's own line where sync has one (outcome.detail), else sync's last
-    // non-empty line on stderr: what a sync outcome that is not a success
-    // puts in the round's reason. Git's words come first so the briefing's
-    // cut never drops them.
-    let lastSyncLine = null;
-    const syncIo = {
-      ...io,
-      stderr: { write: (chunk) => { lastSyncLine = lastNonEmptyLine(chunk) ?? lastSyncLine; return io.stderr.write(chunk); } },
-    };
-    let synced;
-    try {
-      synced = syncUnderLock(root, syncIo, t, env, outcome);
-    } catch (error) {
-      io.stderr.write(`${t('sync.git_failed', { detail: error.message })}\n`);
-      // Git's first line is its error; its last is often advice.
-      outcome.detail = firstNonEmptyLine(error.message) ?? outcome.detail;
-      outcome.gitFailed = true;
-      synced = EXIT.FAILURE;
-    }
-    const detail = outcome.detail ?? lastSyncLine ?? '-';
-    // A diverged base is exit 1, not 75: retrying cannot fix it, a person
-    // must reconcile the two histories (controller ruling, fix round 1).
-    if (outcome.diverged) return fail(EXIT.FAILURE, 'sync_diverged', t('curate.sync_diverged', { detail }));
-    if (synced === EXIT.TEMPFAIL) {
-      // Sync postpones first on a dirty tree; the round's own reason names
-      // the files, as step 8 would (review finding M6).
-      const early = checkDirtyTree(root, null, { env });
-      if (!early.ok) {
-        const files = early.files.map((f) => `${f.path} (${f.mtime ?? '-'})`).join(', ');
-        return fail(EXIT.TEMPFAIL, 'dirty_tree', t('curate.dirty', { files }));
+    // 5. Sync, under the lock this round holds. With curate.worktree the round
+    // works in the kit's own worktree instead (spec part B), brought to the
+    // default branch's fetched tip with whatever an earlier round left there
+    // discarded; the vault's working tree is never synced, checked or
+    // written, so a person's edit there neither postpones a round nor ends
+    // up in one.
+    const inWorktree = worksInWorktree(root);
+    if (inWorktree) {
+      onStep('worktree');
+      const prepared = prepareKitWorktree(root, 'curate', { env });
+      if (!prepared.ok) {
+        return prepared.reason === 'offline'
+          ? fail(EXIT.UNAVAILABLE, 'sync_offline', t('curate.sync_offline', { detail: prepared.detail }))
+          : fail(EXIT.FAILURE, 'sync_failed', t('curate.sync_failed', { detail: prepared.detail }));
       }
-      return fail(EXIT.TEMPFAIL, 'sync_postponed', t('curate.sync_postponed', { detail }));
-    }
-    if (synced !== EXIT.OK) {
-      // A lost network is a known cause the next window retries (R1).
-      if (OFFLINE_PATTERNS.some((re) => re.test(detail))) return fail(EXIT.UNAVAILABLE, 'sync_offline', t('curate.sync_offline', { detail }));
-      // The reason code is sync_failed whoever diagnosed it; only a failure
-      // of git itself is a cause the kit does not know (R5). A refusal sync
-      // diagnosed (no remote, no default branch...) already names its cause.
-      const failed = t('curate.sync_failed', { detail });
-      return fail(EXIT.FAILURE, 'sync_failed', outcome.gitFailed ? withUnknownCause(failed) : failed);
+      log('worktree', { path: prepared.path, tip: prepared.tip, created: prepared.created });
+      // shortcut: the worktree's top level, so a vault below its repository's
+      // top level stops at step 6 (config_invalid); propose refuses such a
+      // vault anyway (propose.not_toplevel). Join the prefix if one ever must.
+      work = prepared.path;
+      // The model's propose writes the round record in the git dir of the
+      // working tree it runs in.
+      recordFile = roundRecordPath(work, lock.token, env);
+    } else {
+      onStep('sync');
+      const outcome = {};
+      // Git's own line where sync has one (outcome.detail), else sync's last
+      // non-empty line on stderr: what a sync outcome that is not a success
+      // puts in the round's reason. Git's words come first so the briefing's
+      // cut never drops them.
+      let lastSyncLine = null;
+      const syncIo = {
+        ...io,
+        stderr: { write: (chunk) => { lastSyncLine = lastNonEmptyLine(chunk) ?? lastSyncLine; return io.stderr.write(chunk); } },
+      };
+      let synced;
+      try {
+        synced = syncUnderLock(root, syncIo, t, env, outcome);
+      } catch (error) {
+        io.stderr.write(`${t('sync.git_failed', { detail: error.message })}\n`);
+        // Git's first line is its error; its last is often advice.
+        outcome.detail = firstNonEmptyLine(error.message) ?? outcome.detail;
+        outcome.gitFailed = true;
+        synced = EXIT.FAILURE;
+      }
+      const detail = outcome.detail ?? lastSyncLine ?? '-';
+      // A diverged base is exit 1, not 75: retrying cannot fix it, a person
+      // must reconcile the two histories (controller ruling, fix round 1).
+      if (outcome.diverged) return fail(EXIT.FAILURE, 'sync_diverged', t('curate.sync_diverged', { detail }));
+      if (synced === EXIT.TEMPFAIL) {
+        // Sync postpones first on a dirty tree; the round's own reason names
+        // the files, as step 8 would (review finding M6).
+        const early = checkDirtyTree(root, null, { env });
+        if (!early.ok) {
+          const files = early.files.map((f) => `${f.path} (${f.mtime ?? '-'})`).join(', ');
+          return fail(EXIT.TEMPFAIL, 'dirty_tree', t('curate.dirty', { files }));
+        }
+        return fail(EXIT.TEMPFAIL, 'sync_postponed', t('curate.sync_postponed', { detail }));
+      }
+      if (synced !== EXIT.OK) {
+        // A lost network is a known cause the next window retries (R1).
+        if (OFFLINE_PATTERNS.some((re) => re.test(detail))) return fail(EXIT.UNAVAILABLE, 'sync_offline', t('curate.sync_offline', { detail }));
+        // The reason code is sync_failed whoever diagnosed it; only a failure
+        // of git itself is a cause the kit does not know (R5). A refusal sync
+        // diagnosed (no remote, no default branch...) already names its cause.
+        const failed = t('curate.sync_failed', { detail });
+        return fail(EXIT.FAILURE, 'sync_failed', outcome.gitFailed ? withUnknownCause(failed) : failed);
+      }
     }
 
     // 6. The configuration, as synced, and the prompt it names.
     onStep('config');
     let config;
     try {
-      config = loadConfig(root);
+      config = loadConfig(work);
     } catch (error) {
       if (!(error instanceof ConfigError)) throw error;
       return fail(EXIT.USAGE, 'config_invalid', t('curate.config_invalid', { detail: error.message }));
@@ -1427,7 +1479,7 @@ export async function runCurate(argv, io, t, deps = {}) {
       run.reason = t('curate.disabled', { file: CONFIG_FILENAME });
       return EXIT.OK;
     }
-    const outside = promptOutsideVault(root, config);
+    const outside = promptOutsideVault(work, config);
     const promptSetting = `${CONFIG_FILENAME} curate.prompt`;
     if (outside !== null) return fail(EXIT.USAGE, 'prompt_outside', t('curate.prompt_outside', { path: outside, setting: promptSetting }));
     // An allow rule that grants a scoped tool with no scope is a
@@ -1499,17 +1551,20 @@ export async function runCurate(argv, io, t, deps = {}) {
       log('days_remaining', { source: source.id, count, through: last ?? null });
     }
 
-    // 8. A dirty tree postpones the round.
-    onStep('dirty');
-    const dirty = checkDirtyTree(root, null, { env });
-    if (!dirty.ok) {
-      const files = dirty.files.map((f) => `${f.path} (${f.mtime ?? '-'})`).join(', ');
-      return fail(EXIT.TEMPFAIL, 'dirty_tree', t('curate.dirty', { files }));
+    // 8. A dirty tree postpones the round; not in the kit's worktree, which
+    // step 5 left clean.
+    if (!inWorktree) {
+      onStep('dirty');
+      const dirty = checkDirtyTree(root, null, { env });
+      if (!dirty.ok) {
+        const files = dirty.files.map((f) => `${f.path} (${f.mtime ?? '-'})`).join(', ');
+        return fail(EXIT.TEMPFAIL, 'dirty_tree', t('curate.dirty', { files }));
+      }
     }
 
     // 9. The round's own snapshot.
     onStep('snapshot');
-    takeSnapshot(root, { env, now, session: `curate-${now.toISOString()}` });
+    takeSnapshot(work, { env, now, session: `curate-${now.toISOString()}` });
 
     // 10. The CLI.
     onStep('cli');
@@ -1717,19 +1772,20 @@ export async function runCurate(argv, io, t, deps = {}) {
       return true;
     };
     const connectorsLeft = () => offered.filter((s) => s.kind === 'connector' && !unavailable.has(s.id));
-    let choice = chooseMode({ config, root, env, readFiles, readDirs, candidates: offered.filter((s) => s.kind === 'connector'), connectorDenies });
+    // The user rules are mirrored against the folder the model runs in.
+    let choice = chooseMode({ config, root: work, env, readFiles, readDirs, candidates: offered.filter((s) => s.kind === 'connector'), connectorDenies });
     run.mode = choice.mode;
     run.userRules = choice.userRules;
     block(choice.blocked);
     if (waitForCalendar()) {
-      choice = chooseMode({ config, root, env, readFiles, readDirs, candidates: connectorsLeft(), connectorDenies });
+      choice = chooseMode({ config, root: work, env, readFiles, readDirs, candidates: connectorsLeft(), connectorDenies });
       run.mode = choice.mode;
       run.userRules = choice.userRules ?? run.userRules;
       block(choice.blocked);
     }
     const offeredLine = sourcesLineFor(offered);
     const promptNow = () => renderCuratePrompt({
-      vaultRoot: root, config, lang: vaultLang, now, sourcesLine: offeredLine,
+      vaultRoot: work, config, lang: vaultLang, now, sourcesLine: offeredLine,
       parameters: renderParameters(tv, { window, tz, plans, sources: offered, days, config, deferred, unavailable, pending, relisted: computed.relisted }),
     });
     let prompt = promptNow();
@@ -1843,7 +1899,7 @@ export async function runCurate(argv, io, t, deps = {}) {
         }
       };
       out = await (deps.runModel ?? runModel)({
-        claudeBin, argv: argvList, prompt, cwd: root, env: childEnv, timeoutMs, onLine,
+        claudeBin, argv: argvList, prompt, cwd: work, env: childEnv, timeoutMs, onLine,
         abortSignal: AbortSignal.any([controller.signal, launchControl.signal]),
         ...(deps.killGraceMs !== undefined ? { killGraceMs: deps.killGraceMs } : {}),
       });
@@ -1901,7 +1957,7 @@ export async function runCurate(argv, io, t, deps = {}) {
       log('relaunch', { without: gone, states: Object.fromEntries(gone.map((id) => [id, unavailable.get(id)])) });
       readable = offered.filter((source) => !unavailable.has(source.id));
       if (readable.length > 0) {
-        choice = chooseMode({ config, root, env, readFiles, readDirs, candidates: connectorsLeft(), connectorDenies });
+        choice = chooseMode({ config, root: work, env, readFiles, readDirs, candidates: connectorsLeft(), connectorDenies });
         run.userRules = choice.userRules ?? run.userRules;
         block(choice.blocked);
         readable = offered.filter((source) => !unavailable.has(source.id));
@@ -2033,22 +2089,32 @@ export async function runCurate(argv, io, t, deps = {}) {
     // 15. Cleanup of what was proposed.
     onStep('cleanup');
     if (!recordBroken && proposals.length > 0) {
-      const cleaned = cleanupProposals(root, proposals, env);
+      const cleaned = cleanupProposals(work, proposals, env);
       log('cleanup', cleaned);
       if (cleaned.restored.length > 0) io.stdout.write(`${t('curate.cleanup_restored', { paths: cleaned.restored.join(', ') })}\n`);
       if (cleaned.changed.length > 0) io.stderr.write(`${t('curate.cleanup_changed', { paths: cleaned.changed.join(', ') })}\n`);
     }
-    run.leftovers = dirtyPaths(root, { env });
+    run.leftovers = dirtyPaths(work, { env });
 
     // 15b. The queue again, the round's own pull request included, now that
     // the model is done, under the tip's rules as fetched now (ruling R20) and
     // never after a signal (ruling R21: the round ends, the next run lands it).
     // What stays queued for a reason a person must act on is a notice, once
     // per change (ruling R19); a wait is retried by the next run unsaid. It
-    // never changes the exit (the next round's step 4c stops on it). An empty
-    // queue fetches nothing here either (ruling R20b).
+    // never changes the exit (the next round's step 4c stops on it), nor does
+    // a git failure reading the rules (ruling R23: the pass's landing_failed,
+    // as inside landingPass). An empty queue fetches nothing here either
+    // (ruling R20b).
     onStep('land');
-    const closing = interrupted || !holdsAnything(readQueue(root, env)) ? null : landingConfig(root, { env });
+    let closing = null;
+    if (!interrupted && holdsAnything(readQueue(root, env))) {
+      try {
+        closing = landingConfig(root, { env });
+      } catch (error) {
+        log('landing_failed', { detail: error instanceof Error ? error.message : String(error) });
+        closing = { config: null, problem: 'landing_failed' };
+      }
+    }
     if (interrupted) {
       log('land_skipped', { problem: 'interrupted' });
     } else if (closing !== null && closing.config?.git?.auto_merge !== true) {

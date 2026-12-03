@@ -9,7 +9,8 @@
 // can hand the round its waits and watch its steps.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runCurate } from '../src/commands/curate.mjs';
 import { acquireLock } from '../src/guards/lock.mjs';
@@ -423,5 +424,31 @@ test('a signal after the model\'s propose skips the closing landing and exits pr
   assert.equal(last.landing.end, null, 'no landing after the signal');
   assert.deepEqual(landViews(w), []);
   assert.ok(Date.now() - started < 10000);
+  assert.equal(queued(w).entries.length, 1, 'the next run lands it');
+});
+
+// Ruling R23: the closing landing reads its rules inside the same never-throw boundary as its pass.
+
+test('a git failure reading the closing landing\'s rules leaves the finished round\'s exit alone', async () => {
+  const w = makeCurateWorld({ autoMerge: true });
+  proposing(w);
+  // A git that fails `rev-parse --show-prefix` once the model is done, where
+  // defaultBranch throws rather than answer.
+  const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8', env: w.env }).stdout.trim();
+  const wrap = join(w.base, 'gitwrap');
+  const broken = join(w.base, 'git-broken');
+  mkdirSync(wrap);
+  writeFileSync(join(wrap, 'git'), `#!/bin/sh\nif [ -e '${broken}' ] && [ "$1" = rev-parse ] && [ "$2" = --show-prefix ]; then echo 'fatal: forced' >&2; exit 128; fi\nexec '${realGit}' "$@"\n`);
+  chmodSync(join(wrap, 'git'), 0o755);
+  const r = await curateInProcess(w, {
+    env: { ...w.env, PATH: `${wrap}:${w.env.PATH}` },
+    onStep: (step) => { if (step === 'land') writeFileSync(broken, ''); },
+  });
+  assert.equal(r.status, EXIT.OK, r.stderr);
+  const last = w.lastRun();
+  assert.equal(last.reasonCode, 'proposed');
+  assert.equal(last.landing.end, null);
+  assert.match(w.logText(), /land_skipped.*landing_failed/);
+  assert.deepEqual(w.watermark(), { transcripts: last.window.days.at(-1) }, 'the mark still moves');
   assert.equal(queued(w).entries.length, 1, 'the next run lands it');
 });
