@@ -14,13 +14,19 @@ refused in configuration when it names `scripts/`, a root `AGENTS.md`, `CLAUDE.m
 `GEMINI.md`, or a path the kit protects such as `.github/` or `.brain-kit/`), `propose` queues each branch it publishes in the git common directory, and the
 new `brain-kit land` merges it on the server through `gh`, with a merge commit, only when the
 pull request is open on the default branch with the head `propose` queued, every file is a
-regular `.md` file inside the list, it is mergeable and every check passed (or
-`git.ci: "none"`); a check still running is waited for up to 90 seconds. The rules are read
+regular `.md` file inside the list, it is mergeable and its checks all finished, none failed
+and at least one `SUCCESS` (`NEUTRAL` and `SKIPPED` are accepted beside it), or
+`git.ci: "none"`; a check still running is waited for up to 90 seconds. The merge commit's body
+says the kit landed it and that nobody reviewed it first. The rules are read
 from the default branch's fetched tip, never from the checkout. The daily round lands the
 queue at its start and its end, and fails closed: a queue that is not empty before the model
 stops the round with exit 75 (`landing_pending`), so a capture waiting to land is never
-captured twice. The briefing gains a `landed` block (what merged without a person since the
-previous briefing, and what is still queued), in both packs' default list. The curate
+captured twice. Both routines notify the queue by one rule: a pull request a person must act
+on at once, a wait (checks running, a fetch that failed) only after two hours, and each
+condition once across both, recorded in `brain-kit-notified.json` in the git common
+directory. The briefing gains a `landed` block (what merged without a person since the
+previous briefing, a pull request found already merged said as such, and what is still
+queued with its latest reason), in both packs' default list. The curate
 prompt's approval lines no longer say that the owner's merge is the only door: the agent
 still never writes `verified`, and a landing confirms nothing. The gate assumes the local
 repository is not hostile, since the repository has no branch protection.
@@ -28,7 +34,11 @@ repository is not hostile, since the repository has no branch protection.
 The kit worktree. `curate.worktree: true` (default `false`) makes the daily round work in a
 worktree of its own, reset to the default branch's fetched tip each time, so a dirty
 checkout no longer postpones rounds and no round reads, restores or commits a person's edit.
-The setting is read from the vault's local checkout before the sync.
+The person's checkout, which the briefing reads, is fast-forwarded after each landing only
+when it is on the default branch with nothing uncommitted, and left as it is otherwise; `land`
+does the same when something landed. The setting is read from the vault's local checkout
+before the sync. A round that finds the kit lock held by a kit command now waits for it up
+to 150 seconds before exiting 75.
 
 The meeting routine. Claude Meetings cannot be read from the CLI (its sign-in lacks
 `user:projects:read`; docs/incidents.md, 02/12/2026), so the routine is a scheduled task of the
@@ -41,7 +51,11 @@ written in the vault's configuration), `schedule install|status|uninstall --job 
 waits for, lands the queue and prepares a worktree before printing the session's
 instructions, and `brain-kit land --intraday --outcome <captured|nothing_new|partial|
 connector_missing|failed>`, which closes the run in `last-run-intraday.json` without touching
-the round's `last-run.json`, watermark or incidents. `doctor` gains the `intraday` check, and
+the round's `last-run.json`, watermark or incidents. A routine that keeps ending without a
+good run more than six hours after its last one is notified once, and the `landed` block says
+it once a day has passed. A meeting the daily round captured from its Gemini note and the
+routine captured from Claude Meetings meet through `evento:<calendar_event_id>`, which both
+write and both search, so neither captures it twice. `doctor` gains the `intraday` check, and
 the curator keeps the routine's sessions out of the transcripts source by signature and task
 name. The texts (docs/scheduling.md, docs/briefing.md, docs/connectors.md, both guides and
 the README) say what the kit does, and the usage lists the new commands.

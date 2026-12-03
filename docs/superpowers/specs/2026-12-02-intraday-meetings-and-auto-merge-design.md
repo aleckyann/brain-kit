@@ -292,8 +292,9 @@ does not lets the routine write nothing, or write and block every run.
   - merged or closed: drop the entry;
   - open, base is the default branch, `headRefOid` is the queued commit, every
     file inside `auto_merge_paths` and ending in `.md`,
-    `mergeable` is `MERGEABLE`, every check `COMPLETED` and `SUCCESS` (or
-    `git.ci: none`): `gh pr merge <branch> --merge`, with a body saying the kit
+    `mergeable` is `MERGEABLE`, all checks finished (`COMPLETED`), none
+    failed and at least one `SUCCESS`, with `NEUTRAL` and `SKIPPED` accepted
+    beside it (or `git.ci: none`): `gh pr merge <branch> --merge`, with a body saying the kit
     landed it once its landing checks passed and nobody reviewed it first (M6),
     append `{ at, number,
     title, url, branch, commit }` to `<commonDir>/brain-kit-landed.jsonl`, drop
