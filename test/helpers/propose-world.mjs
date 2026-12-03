@@ -62,7 +62,9 @@ const before = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\\n').fi
 fs.appendFileSync(log, JSON.stringify(entry) + '\\n');
 // FAKE_GH_LAND: JSON file, per branch { views: [payloads served in order, the last repeating], merge: { status, stderr } }.
 if (process.env.FAKE_GH_LAND && args[0] === 'pr' && (isView || args[1] === 'merge')) {
-  const spec = JSON.parse(fs.readFileSync(process.env.FAKE_GH_LAND, 'utf8'))[args[2]];
+  const all = JSON.parse(fs.readFileSync(process.env.FAKE_GH_LAND, 'utf8'));
+  // a merge names the pull request by number, a view by branch
+  const spec = all[args[2]] || Object.values(all).find((s) => s.views.some((v) => String(v.number) === args[2]));
   if (!spec) { process.stderr.write('no pull requests found for branch "' + args[2] + '"\\n'); process.exit(1); }
   if (isView) {
     const served = before.filter((e) => e.args[0] === 'pr' && e.args[1] === 'view' && e.args[2] === args[2]).length;

@@ -1,8 +1,12 @@
 // The pure decisions of the landing step: given what gh reports about a pull
-// request and the queue entry, what happens to it. No I/O here.
-import { GH_FILE_LIMIT } from '../commands/verify.mjs';
+// request, the paths the queued commit changes and the queue entry, what
+// happens to it. No I/O here. Only a pull request that is explicitly MERGED or
+// CLOSED is dropped; anything else that is not safe to merge stays queued.
+import { posix } from 'node:path';
 
-const SUCCESS = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED']);
+const SUCCESS = new Set(['SUCCESS']);
+const NEUTRAL = new Set(['NEUTRAL', 'SKIPPED']);
+const INSTRUCTION_FILES = new Set(['CLAUDE.md', 'AGENTS.md', 'GEMINI.md']);
 
 // GitHub reports paths with `/`, case-sensitive; compared exactly, never normalized.
 // A folder entry ends in `/`, a file entry is the exact path.
@@ -11,36 +15,43 @@ export function pathAllowed(path, autoMergePaths) {
 }
 
 // 'success' | 'pending' | 'failed' | 'missing' for gh's statusCheckRollup.
+// Success needs at least one real SUCCESS: a rollup of only NEUTRAL/SKIPPED is missing.
 export function checksState(rollup) {
   if (!Array.isArray(rollup) || rollup.length === 0) return 'missing';
   const states = rollup.map((c) => {
     if (c?.status !== undefined) {
       if (c.status !== 'COMPLETED') return 'pending';
-      return SUCCESS.has(c.conclusion) ? 'success' : 'failed';
+      if (SUCCESS.has(c.conclusion)) return 'success';
+      return NEUTRAL.has(c.conclusion) ? 'neutral' : 'failed';
     }
     if (c?.state === 'SUCCESS') return 'success';
     return c?.state === 'PENDING' || c?.state === 'EXPECTED' ? 'pending' : 'failed';
   });
   if (states.includes('failed')) return 'failed';
-  return states.includes('pending') ? 'pending' : 'success';
+  if (states.includes('pending')) return 'pending';
+  return states.includes('success') ? 'success' : 'missing';
 }
 
 const verdict = (action, reason) => ({ action, reason });
 
-export function landingVerdict(pr, entry, { autoMergePaths, ci, defaultBranch }) {
+// `paths`: vault-relative paths the queued commit changes (null inside the list
+// for one outside the vault); null for the whole list when the commit is missing locally.
+export function landingVerdict(pr, entry, { autoMergePaths, ci, defaultBranch, paths }) {
+  if (pr === null || typeof pr !== 'object') return verdict('keep', 'unknown_state');
   if (pr.state === 'MERGED') return verdict('drop', 'merged');
-  if (pr.state !== 'OPEN') return verdict('drop', 'closed');
-  if (pr.baseRefName !== defaultBranch) return verdict('drop', 'wrong_base');
-  if (pr.headRefOid !== entry.commit) return verdict('drop', 'moved_head');
-  const files = Array.isArray(pr.files) ? pr.files : [];
-  if (files.length >= GH_FILE_LIMIT) return verdict('keep', 'too_many_files');
-  if (files.length === 0) return verdict('keep', 'no_files');
-  const paths = files.map((f) => f.path);
-  if (paths.some((p) => !p.endsWith('.md'))) return verdict('drop', 'not_markdown');
-  if (paths.some((p) => !pathAllowed(p, autoMergePaths))) return verdict('drop', 'path_outside');
+  if (pr.state === 'CLOSED') return verdict('drop', 'closed');
+  if (pr.state !== 'OPEN') return verdict('keep', 'unknown_state');
+  if (pr.baseRefName !== defaultBranch) return verdict('keep', 'wrong_base');
+  if (pr.headRefOid !== entry.commit) return verdict('keep', 'moved_head');
+  if (paths === null) return verdict('keep', 'commit_missing');
+  if (paths.length === 0) return verdict('keep', 'no_files');
+  if (paths.some((p) => p !== null && INSTRUCTION_FILES.has(posix.basename(p)))) return verdict('keep', 'instruction_file');
+  if (paths.some((p) => p === null || !p.endsWith('.md'))) return verdict('keep', paths.some((p) => p === null) ? 'path_outside' : 'not_markdown');
+  if (paths.some((p) => !pathAllowed(p, autoMergePaths))) return verdict('keep', 'path_outside');
   if (pr.mergeable === 'CONFLICTING') return verdict('keep', 'conflicting');
   if (pr.mergeable !== 'MERGEABLE') return verdict('wait', 'mergeable_unknown');
-  if (ci === 'github-actions') {
+  // Checks are required unless the configuration says `none`: an absent key is not "none".
+  if (ci !== 'none') {
     const state = checksState(pr.statusCheckRollup);
     if (state === 'pending') return verdict('wait', 'checks_pending');
     if (state === 'missing') return verdict('wait', 'checks_missing');

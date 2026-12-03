@@ -45,7 +45,7 @@ export async function runLand(argv, io, t, deps = {}) {
   }
   try {
     const { landed, kept, dropped, problem } = await landQueue(root, {
-      config, env, now: deps.now, sleep: deps.sleep, pollMs: deps.pollMs, maxWaitMs: deps.maxWaitMs, ghTimeoutMs: deps.ghTimeoutMs,
+      config, env, now: deps.now, sleep: deps.sleep, pollMs: deps.pollMs, maxWaitMs: deps.maxWaitMs, ghTimeoutMs: deps.ghTimeoutMs, deadlineMs: deps.deadlineMs,
     });
     if (problem !== null) {
       io.stderr.write(`${t('land.queue_unreadable')}\n`);
