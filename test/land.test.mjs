@@ -7,6 +7,7 @@ import { EXIT } from '../src/exit-codes.mjs';
 import { enqueue, readLanded, readQueue, queuePath } from '../src/landing/queue.mjs';
 import { createTranslator } from '../src/lang.mjs';
 import { writeLand, green } from './helpers/fake-gh-land.mjs';
+import { git } from './helpers/git-repo.mjs';
 import { makeProposeWorld } from './helpers/propose-world.mjs';
 
 const t = createTranslator('en');
@@ -20,6 +21,7 @@ function world({ autoMerge = true } = {}) {
   config.git.auto_merge = autoMerge;
   config.git.auto_merge_paths = ['notes/'];
   writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
+  git(w.vault, ['config', 'remote.origin.url', 'https://github.com/ana/vault.git']);
   assert.equal(enqueue(w.vault, { branch: BR, commit: COMMIT, at: '2026-12-02T00:00:00.000Z', opened: true }, { env: w.env }).ok, true);
   return w;
 }
@@ -49,7 +51,7 @@ test('merges a green pull request, records it in the landed log and empties the 
 test('passes --match-head-commit with the queued commit', async () => {
   const w = world();
   await land(w, { [BR]: { views: [green(COMMIT)], merge } });
-  assert.deepEqual(calls(w, 'merge').map((c) => c.args), [['pr', 'merge', BR, '--merge', '--match-head-commit', COMMIT]]);
+  assert.deepEqual(calls(w, 'merge').map((c) => c.args), [['pr', 'merge', BR, '--merge', '--match-head-commit', COMMIT, '--repo', 'github.com/ana/vault']]);
 });
 
 test('an empty rollup is polled until checks succeed within the budget', async () => {
@@ -108,5 +110,21 @@ test('an unreadable queue merges nothing and exits 1', async () => {
   writeFileSync(queuePath(w.vault, w.env), '{not json');
   const run = await land(w, { [BR]: { views: [green(COMMIT)], merge } });
   assert.equal(run.code, EXIT.FAILURE);
+  assert.equal(w.ghCalls().length, 0);
+});
+
+test('every gh call carries --repo', async () => {
+  const w = world();
+  await land(w, { [BR]: { views: [green(COMMIT)], merge } });
+  assert.ok(w.ghCalls().length >= 2);
+  for (const c of w.ghCalls()) assert.deepEqual(c.args.slice(-2), ['--repo', 'github.com/ana/vault']);
+});
+
+test('an unresolvable repository keeps every entry with no_repo and calls no gh', async () => {
+  const w = world();
+  git(w.vault, ['config', 'remote.origin.url', w.remote]);
+  const run = await land(w, { [BR]: { views: [green(COMMIT)], merge } });
+  assert.equal(run.code, EXIT.DEGRADED);
+  assert.match(run.stderr, /bot\/x \(no_repo\)/);
   assert.equal(w.ghCalls().length, 0);
 });

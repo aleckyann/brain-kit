@@ -34,7 +34,7 @@ export function landingVerdict(pr, entry, { autoMergePaths, ci, defaultBranch })
   if (pr.headRefOid !== entry.commit) return verdict('drop', 'moved_head');
   const files = Array.isArray(pr.files) ? pr.files : [];
   if (files.length >= GH_FILE_LIMIT) return verdict('keep', 'too_many_files');
-  if (files.length === 0) return verdict('drop', 'path_outside');
+  if (files.length === 0) return verdict('keep', 'no_files');
   const paths = files.map((f) => f.path);
   if (paths.some((p) => !p.endsWith('.md'))) return verdict('drop', 'not_markdown');
   if (paths.some((p) => !pathAllowed(p, autoMergePaths))) return verdict('drop', 'path_outside');

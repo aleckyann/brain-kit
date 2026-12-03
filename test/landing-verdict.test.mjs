@@ -47,3 +47,7 @@ test('paths match exactly: folder prefix, exact file, no case folding, no backsl
   assert.equal(pathAllowed('index.md.md', ['index.md']), false);
   assert.equal(pathAllowed('notes/a.md', ['notes\\']), false);
 });
+
+test('zero files keeps as no_files', () => {
+  assert.deepEqual(verdict({ files: [] }), { action: 'keep', reason: 'no_files' });
+});

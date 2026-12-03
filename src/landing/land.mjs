@@ -2,7 +2,8 @@
 // through gh. It never takes the lock: its callers hold it.
 import { run } from '../exec.mjs';
 import { ghEnvOf } from '../commands/propose.mjs';
-import { defaultBranch } from '../git.mjs';
+import { defaultBranch, defaultBranchUpstream } from '../git.mjs';
+import { githubRepoOf, remoteUrl } from '../commands/verify.mjs';
 import { appendLanded, dropFromQueue, readQueue } from './queue.mjs';
 import { landingVerdict } from './verdict.mjs';
 
@@ -17,11 +18,17 @@ export async function landQueue(root, {
   if (queue.state === 'invalid' || queue.state === 'unreadable') return { ...result, problem: 'queue_unreadable' };
   const found = defaultBranch(root, { env });
   const options = { autoMergePaths: config.git.auto_merge_paths ?? [], ci: config.git.ci, defaultBranch: found.bare };
-  const gh = (args) => run('gh', args, { cwd: root, env: ghEnvOf(env), timeout: ghTimeoutMs });
+  // The repository gh is told to ask about: the one the default branch's remote names, as verify does.
+  const upstream = found.bare === null ? { local: true } : defaultBranchUpstream(root, found, { env });
+  const repo = upstream.local ? null : githubRepoOf(remoteUrl(root, upstream.remote, env));
+  const ghEnv = ghEnvOf(env);
+  delete ghEnv.GH_REPO;
+  const gh = (args) => run('gh', [...args, '--repo', repo], { cwd: root, env: ghEnv, timeout: ghTimeoutMs });
   const started = now();
 
   for (const entry of queue.entries) {
     if (found.bare === null) { result.kept.push({ branch: entry.branch, reason: 'no_default_branch' }); continue; }
+    if (repo === null) { result.kept.push({ branch: entry.branch, reason: 'no_repo' }); continue; }
     for (;;) {
       const view = gh(['pr', 'view', entry.branch, '--json', VIEW_FIELDS]);
       let pr = null;
