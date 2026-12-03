@@ -198,9 +198,11 @@ because the application prefixes them with a UUID):
   the default branch since the worktree was prepared, do not retry: the next
   run captures these meetings again from a fresh worktree.
 - Always end with `brain-kit land --vault "<vault>" --intraday --outcome
-  <captured|nothing_new|connector_missing|failed>`.
+  <captured|nothing_new|partial|connector_missing|failed>`.
 
-**`land --intraday --outcome <o>`** lands the queue (part C), writes
+**`land --intraday --outcome <o>`** (`partial` means ended meetings were left
+unopened because of `max_meetings`: recorded, does not move `lastGoodAt`, no
+notification) lands the queue (part C), writes
 `last-run-intraday.json` in the vault's state dir (`{ at, outcome, landed,
 queued, reason }`, a name added to `STATE_FILES`), removes the lease, and
 notifies once per condition (`connector_missing`, a pull request that cannot
@@ -326,6 +328,7 @@ tag, Release that says what was done.
 | About 60 application sessions a day in the task history | Expected; runs with nothing new end quickly. |
 | Local kit and CI's pinned kit drift apart | Every pull request can go red; fail-closed stops curation with one notification. Updating the pin is part of every kit update. |
 | A recurring meeting hides an older session behind its latest row | Each session is normally caught within 15 minutes of ending; a session missed for longer than one recurrence is lost to this path (the Gemini notes may still bring it). |
+| The landing gate trusts the local repository | It assumes the local repository is not hostile: whoever can write the local `.git` (replace refs, grafts, tracking refs) can push to the default branch directly, since the repository has no branch protection and hooks are local, so the gate does not defend against that. |
 | Sessions in the main checkout meet a moving default branch | A `propose` of a path changed upstream is refused until the session syncs. |
 
 ## Left to the builder

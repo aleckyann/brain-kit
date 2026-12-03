@@ -39,7 +39,7 @@ requests no GitHub, até pelo celular. Contar uma novidade ao vault, por enquant
 
 - **Memória que não some.** O que você contou ao Claude sobre a reunião da semana passada está numa nota, e não na boa vontade da IA.
 - **Atualização que chega sozinha.** Ligado o curador, todo dia ele lê as suas conversas da véspera com o Claude Code e, se você conectar, a agenda e as notas de reunião, e abre o pull request por você.
-- **Nada muda sem você.** Toda mudança é um pull request que você aprova no GitHub, até pelo celular, na fila do pão.
+- **Nada muda sem você.** Toda mudança é um pull request que você aprova no GitHub, até pelo celular, na fila do pão. Se você mesmo ligar o auto-merge (veja abaixo), o kit passa a aprovar sozinho só os registros que você listar, com os checks verdes, e o briefing mostra o que entrou.
 - **Um briefing de manhã.** O que vence hoje, o que atrasou e o que espera a sua aprovação, num resumo só.
 - **Seus dados são seus.** Arquivos de texto numa pasta sua e numa cópia privada no GitHub, que abrem em qualquer editor. O kit em si não tem servidor nem cadastro: se você sair, as notas ficam.
 - **O kit é grátis.** O código é aberto, e o trabalho de IA sai de um plano pago do Claude (veja [Quanto custa](#quanto-custa)).
@@ -65,11 +65,11 @@ Usa Windows? Também serve, com os mesmos comandos colados no Git Bash, o termin
 
 1. **Você trabalha.** Você abre o Claude Code na pasta do vault (o passo 8 mostra como) e conversa normalmente. O que você pede para registrar, ele anota no log e nas notas, e no fim da resposta o kit lembra a ele de propor a mudança para você aprovar.
 2. **O curador lê e propõe.** No horário que você escolher (ou quando você pedir), o curador faz uma rodada, uma passada pelas novidades. Ele lê as conversas dos dias que ainda não leu, sempre até ontem, porque hoje ainda não terminou; anota no log, o diário do vault, o que elas trouxeram de novo; atualiza as notas; confere tudo e abre um pull request.
-3. **Você aprova.** Lê o pull request no GitHub e faz o merge, o clique que aprova. É a única porta de entrada do vault.
+3. **Você aprova.** Lê o pull request no GitHub e faz o merge, o clique que aprova. É a única porta de entrada do vault, a menos que você ligue o auto-merge: um vault pode pedir ao kit que faça o merge, depois que os checks passam, só dos pull requests de registro cujos arquivos estão todos nas pastas que ele listou (`git.auto_merge` e `git.auto_merge_paths`, desligados por padrão). O que o kit mesclou aparece no bloco `landed` do briefing, e o merge dele nunca é a sua confirmação nem carimba `verified`.
 
 O curador não navega na internet nem lê o resto do computador, e é instruído a nunca inventar:
 o que não está numa fonte que ele leu, ele não sabe. Instrução não é garantia, e IA erra; é por
-isso que nada entra sem o seu merge.
+isso que, no padrão, nada entra sem o seu merge.
 
 De manhã, o briefing conta como o vault está: o que vence hoje, o que atrasou, os pull requests
 esperando você e as perguntas que ele precisa que você responda. Com horário, ele aparece nos dias
@@ -342,7 +342,7 @@ usadas e podem ser apagadas; a mais nova não.
 
 - [Guia completo](docs/guia.md): tudo em detalhe e em português, dos comandos à segunda máquina, do curador agendado à tabela de fases.
 - [Preparar o computador](docs/preparar-o-computador.md): o passo zero, no Mac, no Linux e no Windows.
-- [docs/scheduling.md](docs/scheduling.md) e [docs/connectors.md](docs/connectors.md): as rodadas agendadas, e a agenda e as notas de reunião pelos conectores do claude.ai (em inglês).
+- [docs/scheduling.md](docs/scheduling.md) e [docs/connectors.md](docs/connectors.md): as rodadas agendadas, o auto-merge, o worktree do kit e a rotina que registra as reuniões do Claude Meetings (um aplicativo desktop do Claude a cada 15 minutos, só se você ligar), e a agenda e as notas de reunião pelos conectores do claude.ai (em inglês).
 - [docs/security.md](docs/security.md) e [SECURITY.md](SECURITY.md): o que isola a IA e o que as travas não cobrem (em inglês).
 - [docs/incident-response.md](docs/incident-response.md): o que fazer se uma senha ou um dado pessoal vazar (em inglês).
 - [English version of the complete guide](docs/guide.md).

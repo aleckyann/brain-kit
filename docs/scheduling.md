@@ -148,6 +148,12 @@ once broke a real routine.
    `last-run.json` records a held lock as `lock_held` and every other refusal of this step
    (a legacy lock that cannot be used, a file system without hard links, a vault that is
    not a repository, a reclaim that died) as `lock_unusable`, with its own exit code.
+3b. **The meeting routine's lease** (`lease_wait`, `lease_done` in the log). A fresh
+   lease, in the git common directory, means a session of the meeting routine
+   ([below](#auto-merge-the-kit-worktree-and-the-meeting-routine)) is writing. The round
+   waits with the lock released, so that session's own `propose` and `land` can take it,
+   and looks again under the lock, never longer than the lease's 30 minutes. A lease still
+   fresh after that long belongs to a newer run: exit 75 (`lease_held`).
 4. **The network.** The round waits for a connection, up to two minutes, by running
    `machine.network_check` or, when that is unset, by opening a connection to the model's
    endpoint. None: exit 69. A `machine.network_check` that answers in under 100
@@ -168,6 +174,14 @@ once broke a real routine.
    refuses to rename (`EBUSY`, `EPERM` on Windows): the log says it was kept, and sync then
    fails with git's own words. This step never ends the round. The stale file can be
    deleted by hand.
+   **4c. The landing queue** (the `landing` step; only when the queue holds something, and
+   `--check` only says what it holds, it lands nothing). Before sync, the round lands the
+   pull requests `propose` queued earlier, under the rules at the default branch's fetched
+   tip ([below](#auto-merge-the-kit-worktree-and-the-meeting-routine)). Anything still
+   queued afterwards, or a queue that cannot be read, stops the round before any model:
+   exit 75, `reasonCode` `landing_pending`, so a capture waiting to land is never captured
+   a second time. It is notified only for what a person must act on, once per change of
+   condition. A wait (checks still running) is not notified.
 5. **Sync.** The default branch is brought level with its remote. Behind: fast-forward.
    Diverged: exit 1, because retrying cannot fix it and a person has to reconcile the two
    histories. An operation in progress or a dirty tree in the way: exit 75. The reasons
@@ -181,6 +195,15 @@ once broke a real routine.
    that could not run) is exit 1 `sync_failed`, unless git's line is one of the name
    resolution errors above, which is exit 69 `sync_offline`; a `sync_failed` reason ends by
    saying that the cause is not one the kit knows.
+
+   With `curate.worktree: true` this step is `worktree` instead: the round prepares its own
+   checkout, a kit-owned worktree at the default branch's fetched tip, with anything an
+   earlier round left there discarded, and works there from here on (git, the model, the
+   configuration and prompt, the round record, the cleanup and the leftovers). The vault's
+   working tree is never synced, checked or written, so a person's uncommitted edit neither
+   postpones a round (step 8 does not apply) nor ends up in a pull request. Offline: exit 69
+   `sync_offline`; any other failure: exit 1 `sync_failed`. The lock, the state directory,
+   the watermark and the transcripts source stay the vault's.
 6. **The configuration and the prompt, as synced.** Only now, so a change you merged
    upstream is what runs. A `curate.prompt` that points outside the vault, or a rule in
    `curate.allowed_tools_extra` that grants a path or command tool with no scope: exit 2.
@@ -281,6 +304,10 @@ once broke a real routine.
 15. **Cleanup.** Every file the round proposed that is still byte for byte what was pushed
     is brought back to the default branch's content, so the next round does not stop on a
     dirty tree made by this one.
+
+    **15b. The closing landing** (`land` in the log, `landing.end` in `last-run.json`). With
+    auto-merge on, the round lands what it just queued, outside the model, once the pull
+    request's checks pass. What stays queued for a reason a person must act on is notified.
 16. **The exit code**, first match wins: isolation broken 1; interrupted or timed out 1;
     an expired login 69 (`auth_expired`, [below](#when-the-login-expires)); a spent usage
     limit 75 (`usage_limited`, [below](#when-the-usage-limit-is-spent)); the model failed
@@ -725,6 +752,120 @@ What the bridge does not cover, by design:
   A legacy job that starts in that very instant finds the file locked and skips that
   run, and a kit writer that starts then is postponed with exit 75.
 
+## Auto-merge, the kit worktree and the meeting routine
+
+Three settings, all off until the vault turns them on. Together they let the kit land what
+it records without a person merging each pull request, keep its rounds out of your working
+tree, and capture each Claude Meetings meeting about 15 minutes after it ends. What lands
+this way is agent work: nothing replaces your reading it, which moves to the briefing's
+`landed` block ([briefing.md](briefing.md#the-blocks)), and `git revert -m 1 <merge>` undoes
+one run.
+
+### Auto-merge
+
+`git.auto_merge: true` (absent or `false` means off) and `git.auto_merge_paths`, a list of
+folders (`memory/`) and `.md` files (`index.md`) a pull request may touch and still land.
+The configuration is refused when the list names `scripts/`, a root-level `AGENTS.md`,
+`CLAUDE.md` or `GEMINI.md`, or anything that is neither a folder nor a `.md` file.
+
+With it on, every `propose` that publishes a branch (in a round or by hand) adds the branch
+and its commit to a queue in the git common directory (`brain-kit-to-land.json`), shared by
+every worktree. `brain-kit land` takes the vault lock and goes through the queue; the
+daily round does the same at its start and its end (steps 4c and 15b), and so does each
+run of the meeting routine. A pull request merges, with a merge commit and on the server,
+only when all of this holds, and anything else stays queued with its reason:
+
+- it is open, its base is the default branch, and its head is the commit `propose` queued;
+- every file it changes is inside `git.auto_merge_paths`, is a regular `.md` file and is not
+  an instruction file (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, at any depth), with fewer than
+  100 files in all;
+- it is `MERGEABLE` and every check is `COMPLETED` and `SUCCESS`; with `git.ci: "none"` the
+  checks are not asked about. A check still running is waited for up to 90 seconds in all,
+  then left for the next run.
+
+The rules are read from the configuration at the default branch's tip, fetched at that
+moment, never from your checkout: turning `git.auto_merge` off in a merged pull request
+stops landing at the next run on every machine. Each merge is appended to
+`brain-kit-landed.jsonl`, also in the git common directory, which the briefing reads.
+
+**Fail closed.** A round whose queue is not empty after its starting landing does not start
+the model: exit 75, `landing_pending`. The meeting routine stops the same way. So a capture
+waiting to land is never captured twice, and a red default branch stops curation with one
+notification. A pull request kept for a reason a person must act on (red checks, a
+conflict, a path outside the list, a moved head) is notified once per change; a wait is
+not. Only pull requests the kit queued ever land (a `propose` by hand queues too, and the next
+run lands it); one opened any other way waits for you, and so does a pull request whose
+head moved after `propose`.
+
+What the gate assumes: the local repository is not hostile. Whoever can write the local
+`.git` (replace refs, grafts or tracking refs) can push to the default branch directly,
+because the repository has no branch protection and the hooks are local, so the gate does
+not defend against that.
+
+### The kit worktree for the daily round
+
+`curate.worktree: true` (default `false`) makes the daily round work in a checkout of its
+own, a worktree in a `brain-kit-worktrees` folder beside the kit's state directories, reset to the default branch's fetched tip at every
+round, with leftovers of the last one discarded: nobody works in it. Step 5 becomes
+`worktree` (see above). A dirty working tree no longer postpones rounds, and a round
+never reads, restores or commits your edit. The setting is read from the vault's local
+checkout before the sync, so turning it off on the default branch takes effect once your
+own checkout has that change (pull it, or merge the pull request and run `brain-kit sync`).
+
+### The meeting routine
+
+Claude Meetings cannot be read from the CLI: its sign-in lacks the `user:projects:read`
+permission, and the connector answers `is_error` ([incident of 02/12/2026](incidents.md#02122026-the-clis-sign-in-cannot-read-claude-meetings-so-the-meeting-routine-is-an-application-task)).
+Only a session of the Claude desktop application reads them, so the routine is a scheduled
+task of the application, the way the briefing is ([briefing.md](briefing.md#the-desktop-task)),
+which runs only while the application is open and the machine awake; a run missed while it
+was closed happens at the next launch. The `intraday` object of the configuration:
+
+| Key | Meaning |
+|---|---|
+| `enabled` | the routine is on; needs `git.auto_merge: true` and a `start_day` (the configuration is invalid otherwise). Absent means off |
+| `schedule` | five-field cron, local time; the pack's default is `*/15 7-21 * * *`. **Write it in the vault's configuration**: `schedule install --job intraday` refuses without it, there is no runtime default |
+| `signature` | the first line of the task's prompt; the curator drops sessions that start with it from the transcripts source. **Write it in the configuration too**, same refusal |
+| `start_day` | `YYYY-MM-DD` of the day the routine was turned on; Claude Meetings counts from it, no backfill |
+| `scope` | `all`, `mine` or `shared_with_me` (which meetings are listed) |
+| `read_transcript` | `ambiguity` (open a transcript only to settle who said or decided something) or `never` |
+| `max_meetings` | meetings opened per run, default 6; the rest waits for the next run |
+| `prompt` | overlay of the routine's instructions, default `.brain-kit/prompts/intraday.md` |
+
+To register it: `brain-kit schedule install --job intraday` prints the values of the
+application's `create_scheduled_task` (and exits 3, as `--job briefing` does); create the
+task there. `schedule status --job intraday` reads it back, `uninstall --job intraday`
+tells you to delete the task inside the application, and `brain-kit doctor --only intraday` judges the task and the last
+run. Nothing is installed by the command itself.
+
+Each run starts `brain-kit prompt intraday --vault "<vault>"` in the application session,
+which takes the kit lock (never waits), writes a lease (30 minutes) that keeps the daily
+round and other routine runs out while the session works, lands the queue, prepares the
+worktree `intraday` and prints the instructions; any stop prints one line the session
+obeys by ending without changing anything. The session lists the meetings that ended in
+the window (from the earlier of yesterday and the last good run, at most seven days back,
+never before `start_day`), writes a capture for each one not yet in the log, marked with
+`claude-meetings:<project_uuid>@<last_meeting_at>` and, when there is one, the calendar
+event's `evento:<id>`, and proposes once. It always ends with
+`brain-kit land --vault "<vault>" --intraday --outcome <o>`, which lands the queue, removes
+the lease and writes `last-run-intraday.json` in the state directory (never `last-run.json`,
+the watermark or `incidents.jsonl`). The outcomes:
+
+| Outcome | Meaning |
+|---|---|
+| `captured` | meetings were recorded; moves `lastGoodAt`, where the next window starts |
+| `nothing_new` | nothing to record; moves `lastGoodAt` |
+| `partial` | ended meetings were left unopened because of `max_meetings`: recorded, does not move `lastGoodAt`, no notification |
+| `connector_missing` | the session had no Claude Meetings tools; notified once per condition |
+| `failed` | the session could not finish; keeps `lastGoodAt` |
+
+Transient stops (a kit run holds the lock, a fresh lease, no network) are silent; the
+others (`config_invalid`, `auto_merge_off`, `landing_pending`, `worktree_failed`) are
+recorded as `stopped` and notified once per condition. The routine costs one session per
+run, about 60 a day at the default schedule, on the same weekly usage limit as the round
+([When the usage limit is spent](#when-the-usage-limit-is-spent)); a run with nothing new
+ends after one listing and one search.
+
 ## Exit codes, and what to do for each
 
 | Exit | Meaning | What to do |
@@ -735,7 +876,7 @@ What the bridge does not cover, by design:
 | 3 | Proposed, but the pull request is not open | The commit and branch are pushed; from the vault, run the `gh pr create --head <branch> --fill` the reason names (check `gh auth status`). The mark advanced. |
 | 4 | A required source was not read | Only a source in `curate.sources.required` sets it; a best-effort one never does. The reason says which. A file that cannot be read (`source_unreadable`): fix its permissions, or add a pattern for it to `sources.transcripts.exclude_path_patterns`; `brain-kit watermark assume-covered` skips its days once you have looked. A project directory that cannot be listed, or a link to one the round cannot follow (into a directory it cannot enter, to a volume that is not mounted, a loop) (`source_unreadable` too, the reason names it): its sessions could be on any day, so skipping days does not clear it and every round stops there until you fix its permissions or take it out of `sources.transcripts.include_projects` (with `"all"`, a pattern covering the whole directory leaves it out). A first day over the cap (`cap_exceeded`): raise `curate.caps.transcripts` or exclude some projects. Otherwise `last-run.json` says how many files of how many were read, or that the model's last line did not report the source. The day stays open and the next round reads it. |
 | 69 | No network, or the model unavailable | Usually passes on its own at the next window, whether the network never came (`no_network`) or came without the remote's host name (`sync_offline`: sync's last line is in the reason), except `auth_expired`: your Claude Code login expired, and every window stops the same way until you log in again ([When the login expires](#when-the-login-expires)). |
-| 75 | Postponed | Another writer holds the vault lock or the legacy lock, or the tree is dirty (the files are listed). Propose them (`brain-kit propose "<summary>" --only <paths>`), or, if they are yours to keep, commit them on another branch or stash them (`git stash -u`: plain `git stash` leaves a new file where it is); the next window retries. A tree that stays dirty stops every round, so do not let it sit. Or the model's usage limit is spent (`usage_limited`; [When the usage limit is spent](#when-the-usage-limit-is-spent)): nothing to do, the first window after the reset resumes. |
+| 75 | Postponed | Another writer holds the vault lock or the legacy lock, or the tree is dirty (the files are listed), or a record pull request is still waiting to land (`landing_pending`), or a meeting routine session still holds its lease (`lease_held`). Propose them (`brain-kit propose "<summary>" --only <paths>`), or, if they are yours to keep, commit them on another branch or stash them (`git stash -u`: plain `git stash` leaves a new file where it is); the next window retries. A tree that stays dirty stops every round, so do not let it sit. Or the model's usage limit is spent (`usage_limited`; [When the usage limit is spent](#when-the-usage-limit-is-spent)): nothing to do, the first window after the reset resumes. |
 
 ## Reading last-run.json and the logs
 
@@ -757,6 +898,8 @@ otherwise `~/.local/state/brain-kit/<vault name>-<hash>/` (or under `$XDG_STATE_
 | `notConfigured` | each listed source that is off, with its problems |
 | `userRules` | in a round with a connector source to read: the user allow rules mirrored as denies (`mirrored`), those recorded as widening reads (`widenedReads`), and those that refused connector mode (`blocking`); null otherwise |
 | `repairs` | what the round fixed on its own before the model: `index_lock_moved` (with the name it was moved to and its age in minutes) and `cli_reinstalled` (with the version the CLI then printed); empty when it fixed nothing |
+| `landing` | the round's two landing passes, `start` (step 4c) and `end` (step 15b), each `{ landed, kept, dropped, problem }`: the numbers of the pull requests merged, the queued branches kept with their reason, the entries dropped because the pull request was merged or closed, and a problem such as `queue_unreadable`; a pass that did not run is `null` |
+| `worktree` | the path of the kit worktree the round worked in (`curate.worktree: true`); absent when it worked in the vault |
 | `unknownCause` | `true` when the reason is one the kit could not explain (`model_failed`, a `sync_failed` that git itself caused, `internal_error`), absent otherwise |
 | `connectorStates` | each connector source's last known state and when a round saw it, carried from round to round (what the notification and the session's status line compare against) |
 | `warnings`, `remainingDays` | everything said on the way, and the days still open |
@@ -770,7 +913,7 @@ otherwise `~/.local/state/brain-kit/<vault name>-<hash>/` (or under `$XDG_STATE_
 
 The log is `logs/curate-YYYY-MM-DD.log`, one file per day, one line per event:
 `<instant> <event> <json>`. The events are `start`, `network_did_not_wait`,
-`index_lock_moved` and `index_lock_kept` (step 4b: the move, or the condition that kept the lock), `cli_repair` (the installer's outcome, or the condition that kept it from running), `incident_not_written` and `incidents_not_pruned` (the incident file could not be appended to or pruned, with the error code),
+`index_lock_moved` and `index_lock_kept` (step 4b: the move, or the condition that kept the lock), `lease_wait` (step 3b: the round began waiting for the meeting routine's lease, with when it expires) and `lease_done`, `landing` (step 4c's result), `landing_skipped` (auto-merge is off at the default branch's tip, or its rules could not be read, with the problem) and `landing_failed` (the landing threw, with the error), `worktree` (step 5 with `curate.worktree`: the path, the tip and whether it was just created), `land` and `land_skipped` (the same two for step 15b, which `interrupted` skips too), `cli_repair` (the installer's outcome, or the condition that kept it from running), `incident_not_written` and `incidents_not_pruned` (the incident file could not be appended to or pruned, with the error code),
 `days_remaining`, `days_deferred`, `source_skipped`, `source_off` (a listed source half
 configured), `source_warning`, `source_no_day` (a source with no open day of its own),
 `source_blocked` (a connector source a user rule blocked, with the rule), `source_waiting`

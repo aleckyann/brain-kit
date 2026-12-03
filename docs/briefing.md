@@ -115,11 +115,12 @@ The briefing's content is the vault's own `briefing.blocks`: an ordered list of 
 from the kit's catalog and blocks you define. The packs ship this list:
 
 ```json
-["sources", "due", "upcoming", "undated", "open_prs", "stale", "blind_spots", "strategy", "questions"]
+["sources", "due", "upcoming", "undated", "open_prs", "landed", "stale", "blind_spots", "strategy", "questions"]
 ```
 
 A configuration that sets the list is taken exactly as written, and nothing it does not
-name is ever added. One that predates the setting reads its language pack's list.
+name is ever added: a vault that turns auto-merge on adds `landed` to its own list, or
+never sees what landed. One that predates the setting reads its language pack's list.
 
 | Block | Kind | What it shows |
 |---|---|---|
@@ -128,6 +129,7 @@ name is ever added. One that predates the setting reads its language pack's list
 | `upcoming` | fact | items due within `briefing.upcoming_days`, and how many fall later |
 | `undated` | fact | pending items with no readable deadline |
 | `open_prs` | fact | every pull request awaiting your merge |
+| `landed` | fact | what the kit merged on its own since the previous briefing (number, title and link of each pull request; the first time, the last 24 hours), and the queued pull requests still waiting to land, each with its branch. The previous briefing's moment is a cursor `prompt briefing` writes when it renders. This is where you read what auto-merge let through ([scheduling.md](scheduling.md#auto-merge-the-kit-worktree-and-the-meeting-routine)); with auto-merge off it says nothing landed |
 | `stale` | fact | notes past their `stale_after` |
 | `questions` | fact | the escalated questions, then the other open ones, then room for new ones |
 | `blind_spots` | judgement | what the vault should know and does not, from the `briefing.read` notes and the headings of the log with the most recent section under them |
@@ -272,6 +274,11 @@ with the capture marker and says it came from the briefing, and a change to a pe
 goes into its own table. Then the model runs `validate`, `lint --base worktree` and one
 `propose "<summary>" --only <paths>`, naming exactly the files it wrote. With nothing to
 record, it writes nothing and proposes nothing, and says so.
+
+In a vault with `git.auto_merge` on, that pull request is queued, and the kit merges it at
+its next landing (the next round or meeting routine run, or `brain-kit land`) once the
+checks pass and only when every file is inside `git.auto_merge_paths`; any other pull
+request waits for you.
 
 `propose` never moves the working tree, so the files it proposed stay changed after it.
 It records what it pushed in the proposed-paths ledger (`<git dir>/brain-kit-proposed.json`),
@@ -431,6 +438,10 @@ The curator's transcripts source drops the kit's own sessions, and it recognizes
 the session's first user message with text, trimmed. The session is the kit's own when
 that message starts with `curate.signature`, `briefing.signature` (always, whatever
 `curate.extra_signatures` lists) or one of `curate.extra_signatures`.
+
+The meeting routine's sessions are skipped the same way: `intraday.signature` counts as one of
+the signatures above, and a task whose name starts with `brain-kit-intraday-` is the kit's own
+([scheduling.md](scheduling.md#the-meeting-routine)).
 
 The desktop application does not hand the task's prompt to the session as it is. Measured
 on the first real briefing run (01/10/2026), the first user message is one string: an

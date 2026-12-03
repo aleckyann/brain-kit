@@ -376,6 +376,8 @@ brain-kit schedule install path/to/vault
 brain-kit preflight path/to/vault
 brain-kit questions list path/to/vault
 brain-kit schedule install --job briefing path/to/vault
+brain-kit land --vault path/to/vault
+brain-kit schedule install --job intraday path/to/vault
 ```
 
 `init` makes a new vault in an empty or new directory, in English or Portuguese: the
@@ -531,6 +533,34 @@ The `seed-rituals` skill fills the vault's weekly rhythm table from your calenda
 own session, with your confirmation for every row. [docs/connectors.md](connectors.md)
 explains what each source reads, how to turn it on, the states and what to do for each,
 and the privacy policy.
+
+## Auto-merge and the meeting routine
+
+By default every pull request the kit opens waits for you to merge it. A vault can change
+that for the records the kit proposes. `git.auto_merge: true`, with `git.auto_merge_paths`
+naming the folders and `.md` files a pull request may touch, makes the kit queue each
+pull request `propose` publishes and merge it, on the server, once its checks pass and
+only when every file is inside that list (never `scripts/`, an `AGENTS.md`, a `CLAUDE.md`
+or a `GEMINI.md`). `brain-kit land` does it by hand, and every daily round does it at its
+start and its end; a queue that is not empty after the starting pass stops the round
+(exit 75, `landing_pending`) rather than capture the same thing twice. A merge by the kit
+is not your confirmation and never stamps `verified`: you read what landed in the
+briefing's `landed` block, which a vault with its own `briefing.blocks` list adds by
+hand, and `git revert -m 1 <merge>` undoes it. The gate assumes the local repository is
+not hostile. `curate.worktree: true` (default `false`) makes the round work in a worktree
+of the kit's own, so your uncommitted edits neither postpone a round nor end up in one;
+the setting is read from your local checkout before the sync, so turning it off on the
+default branch takes effect once your checkout has the change.
+
+The meeting routine records each Claude Meetings meeting about 15 minutes after it ends.
+The CLI's sign-in cannot read Claude Meetings, so the routine is a scheduled task of the
+Claude desktop application, like the briefing: set `intraday.enabled: true` (it needs
+`git.auto_merge: true` and an `intraday.start_day`), write `intraday.schedule` (a
+five-field cron, such as `*/15 7-21 * * *`) and `intraday.signature` in your
+`brain-kit.config.json` (`schedule install --job intraday` refuses without them), run it,
+and create the task it prints in the application. It costs a session every 15 minutes
+from the same usage limit as the round. [docs/scheduling.md](scheduling.md#auto-merge-the-kit-worktree-and-the-meeting-routine)
+has the rules, the keys and the outcomes.
 
 ## The morning briefing
 

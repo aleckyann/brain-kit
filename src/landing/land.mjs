@@ -1,5 +1,6 @@
 // The landing step: merge each queued pull request once it is safe, server side
 // through gh. It never takes the lock: its callers hold it.
+// The gate assumes the local repository is not hostile: whoever can write the local .git can push to the default branch directly, since the repository has no branch protection and hooks are local.
 import { run } from '../exec.mjs';
 import { ghEnvOf } from '../commands/propose.mjs';
 import { defaultBranch, defaultBranchUpstream, runGit } from '../git.mjs';

@@ -2,6 +2,48 @@
 
 ## Unreleased
 
+A vault can now let the kit land the records it proposes, and capture meetings as they end.
+Until now every pull request the kit opened waited for the owner's merge: on 02/12/2026 the
+original vault had no Claude Meetings meeting in it (five ended and one failed, in the
+connector) and the daily round, which only covers closed days, was the only curation. All of
+it is off until the vault's configuration turns it on, and a vault that does nothing behaves
+as before.
+
+Auto-merge. With `git.auto_merge: true` and `git.auto_merge_paths` (folders and `.md` files;
+refused in configuration when it names `scripts/` or an `AGENTS.md`, `CLAUDE.md` or
+`GEMINI.md`), `propose` queues each branch it publishes in the git common directory, and the
+new `brain-kit land` merges it on the server through `gh`, with a merge commit, only when the
+pull request is open on the default branch with the head `propose` queued, every file is a
+regular `.md` file inside the list, it is mergeable and every check passed (or
+`git.ci: "none"`); a check still running is waited for up to 90 seconds. The rules are read
+from the default branch's fetched tip, never from the checkout. The daily round lands the
+queue at its start and its end, and fails closed: a queue that is not empty before the model
+stops the round with exit 75 (`landing_pending`), so a capture waiting to land is never
+captured twice. The briefing gains a `landed` block (what merged without a person since the
+previous briefing, and what is still queued), in both packs' default list. The curate
+prompt's approval lines no longer say that the owner's merge is the only door: the agent
+still never writes `verified`, and a landing confirms nothing. The gate assumes the local
+repository is not hostile, since the repository has no branch protection.
+
+The kit worktree. `curate.worktree: true` (default `false`) makes the daily round work in a
+worktree of its own, reset to the default branch's fetched tip each time, so a dirty
+checkout no longer postpones rounds and no round reads, restores or commits a person's edit.
+The setting is read from the vault's local checkout before the sync.
+
+The meeting routine. Claude Meetings cannot be read from the CLI (its sign-in lacks
+`user:projects:read`; docs/incidents.md, 02/12/2026), so the routine is a scheduled task of the
+Claude desktop application, every 15 minutes by default: `intraday.*` in the configuration
+(`enabled` needs `git.auto_merge: true` and a `start_day`; `schedule` and `signature` must be
+written in the vault's configuration), `schedule install|status|uninstall --job intraday`,
+`brain-kit prompt intraday`, which takes the lock, writes a 30 minute lease the daily round
+waits for, lands the queue and prepares a worktree before printing the session's
+instructions, and `brain-kit land --intraday --outcome <captured|nothing_new|partial|
+connector_missing|failed>`, which closes the run in `last-run-intraday.json` without touching
+the round's `last-run.json`, watermark or incidents. `doctor` gains the `intraday` check, and
+the curator keeps the routine's sessions out of the transcripts source by signature and task
+name. The texts (docs/scheduling.md, docs/briefing.md, docs/connectors.md, both guides and
+the README) say what the kit does, and the usage lists the new commands.
+
 A note born from a capture now cites the log by day. The curator's prompts (the scheduled
 round and the `curate-session` skill) and the vault's CONVENTIONS template write the
 `sources` entry as `resource: /<log>#YYYY-MM-DD`, the anchor of the day heading the capture
