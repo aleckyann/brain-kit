@@ -502,3 +502,35 @@ test('a default branch the round cannot fetch holds the queue as a wait: unsaid 
   assert.deepEqual(w.lastRun().landing.start.kept, [{ branch: 'bot/queued', reason: 'fetch_failed' }]);
   assert.deepEqual(w.notifications(), [], 'a fetch that failed waits, as in the meeting routine');
 });
+
+// Ruling R41: the daily round waits a little for a lock a kit command holds (the meeting
+// routine's ticks can meet 09:30, 14:00 and 20:00, and it holds the lock for seconds).
+test('a lock a kit command holds for a moment is waited for, and the round runs', async () => {
+  const w = makeCurateWorld();
+  const held = acquireLock(w.vault, { command: 'land', env: w.env });
+  const release = setTimeout(() => held.release(), 150);
+  const r = await curateInProcess(w, { lockPollMs: 20, lockWaitMs: 10000 });
+  clearTimeout(release);
+  assert.equal(r.status, EXIT.OK, r.stderr);
+  assert.ok(modelRan(w));
+  assert.match(w.logText(), /lock_wait \{"command":"land"\}/);
+});
+
+test('a lock a kit command keeps past the wait postpones the round, exit 75 lock_held, after waiting; --check never waits', async () => {
+  const w = makeCurateWorld();
+  const held = acquireLock(w.vault, { command: 'land', env: w.env });
+  try {
+    let started = Date.now();
+    const r = await curateInProcess(w, { lockPollMs: 20, lockWaitMs: 200 });
+    assert.equal(r.status, EXIT.TEMPFAIL, r.stderr);
+    assert.ok(Date.now() - started >= 200, 'it waited for the lock first');
+    assert.equal(w.lastRun().reasonCode, 'lock_held');
+    assert.equal(modelRan(w), false);
+    started = Date.now();
+    const checked = await curateInProcess(w, { lockPollMs: 20, lockWaitMs: 60000 }, ['--check']);
+    assert.equal(checked.status, EXIT.TEMPFAIL, checked.stderr);
+    assert.ok(Date.now() - started < 30000, '--check never waits');
+  } finally {
+    held.release();
+  }
+});

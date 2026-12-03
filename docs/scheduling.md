@@ -141,8 +141,11 @@ once broke a real routine.
    the model, the round's limits and the privacy policy in effect, in one line, reading the
    configuration as it is in the working tree now, unsynced. It takes no lock and writes
    nothing, no digest included.
-3. **The vault lock.** Another writer holds it (a `propose` of yours, another round): exit
-   75 naming the holder. Once it holds the lock, a round (never `--check`) removes the
+3. **The vault lock.** Another kit command holds it (a `propose` of yours, a run of the
+   meeting routine, another round): the round looks again every five seconds for up to two
+   and a half minutes (`lock_wait` in the log), because the meeting routine holds it for
+   seconds and its runs can fall on the round's own hours; still held then, or a lock whose
+   holder cannot be read: exit 75 naming the holder. `--check` never waits. Once it holds the lock, a round (never `--check`) removes the
    digests a round killed outright left behind. With `paths.legacy_lock` set, the legacy lock too
    ([below](#moving-from-a-legacy-lock)): held, exit 75 naming the file; unusable, exit 1.
    `last-run.json` records a held lock as `lock_held` and every other refusal of this step
@@ -947,7 +950,7 @@ otherwise `~/.local/state/brain-kit/<vault name>-<hash>/` (or under `$XDG_STATE_
 
 The log is `logs/curate-YYYY-MM-DD.log`, one file per day, one line per event:
 `<instant> <event> <json>`. The events are `start`, `network_did_not_wait`,
-`index_lock_moved` and `index_lock_kept` (step 4b: the move, or the condition that kept the lock), `lease_wait` (step 3b: the round began waiting for the meeting routine's lease, with when it expires) and `lease_done`, `landing` (step 4c's result), `landing_skipped` (auto-merge is off at the default branch's tip, or its rules could not be read, with the problem) and `landing_failed` (the landing threw, with the error), `worktree` (step 5 with `curate.worktree`: the path, the tip and whether it was just created), `fast_forward` (with `curate.worktree`: the vault's own checkout brought to the tip, or the reason it was left as it is), `land` and `land_skipped` (the same two for step 15b, which `interrupted` skips too), `cli_repair` (the installer's outcome, or the condition that kept it from running), `incident_not_written` and `incidents_not_pruned` (the incident file could not be appended to or pruned, with the error code),
+`lock_wait` (step 3: the round began waiting for a lock a kit command holds, with the command), `index_lock_moved` and `index_lock_kept` (step 4b: the move, or the condition that kept the lock), `lease_wait` (step 3b: the round began waiting for the meeting routine's lease, with when it expires) and `lease_done`, `landing` (step 4c's result), `landing_skipped` (auto-merge is off at the default branch's tip, or its rules could not be read, with the problem) and `landing_failed` (the landing threw, with the error), `worktree` (step 5 with `curate.worktree`: the path, the tip and whether it was just created), `fast_forward` (with `curate.worktree`: the vault's own checkout brought to the tip, or the reason it was left as it is), `land` and `land_skipped` (the same two for step 15b, which `interrupted` skips too), `cli_repair` (the installer's outcome, or the condition that kept it from running), `incident_not_written` and `incidents_not_pruned` (the incident file could not be appended to or pruned, with the error code),
 `days_remaining`, `days_deferred`, `source_skipped`, `source_off` (a listed source half
 configured), `source_warning`, `source_no_day` (a source with no open day of its own),
 `source_blocked` (a connector source a user rule blocked, with the rule), `source_waiting`
@@ -1036,8 +1039,8 @@ when one is set), until you stop it. What the next windows do depends on the sch
   running, and launchd does not start a job that is still running, so the later windows
   do not run at all and nothing notifies until the hung round is stopped. This is what
   systemd.timer(5) and launchd document; it has not been measured with the kit's own units.
-- **cron:** every window starts a new round, which finds the vault lock held, exits 75
-  naming the hung round, and notifies you.
+- **cron:** every window starts a new round, which finds the vault lock held, waits for it
+  two and a half minutes (step 3), exits 75 naming the hung round, and notifies you.
 - **Task Scheduler:** the task is set to ignore a new start while it is running, so the
   later windows do not run, as with systemd.
 

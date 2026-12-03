@@ -13,7 +13,10 @@
 //       round would refuse over a source it cannot do without (a required
 //       source unknown, off, or with nothing to read: exit 1), --dry says
 //       so in words, with the round's own sentence, and exits 1 too
-//    3. take the vault lock; held: exit 75 naming the holder
+//    3. take the vault lock; held by a kit command (its holder named): look
+//       again every deps.lockPollMs, up to deps.lockWaitMs (150 s, ruling
+//       R41; --check never waits); still held, or any other refusal: exit 75
+//       naming the holder, or the refusal's own exit
 //   3b. while the meeting routine's lease is fresh, wait for it with the lock
 //       released (the routine's propose and land take it), looking again
 //       every deps.leasePollMs under the lock; still fresh after a lease's
@@ -127,6 +130,7 @@
 // one.
 //
 // `deps` carries the environment, the working directory, the clock, the
+// lock wait's timing (`lockPollMs`, `lockWaitMs`), the
 // network wait's timing, the lease wait's (`leasePollMs`, `leaseTtlMs`), the
 // landing step's options (`landingDeps`, handed to landQueue), a step
 // observer, the round's kill timer
@@ -185,6 +189,11 @@ import { fastForwardVault, prepareKitWorktree } from '../worktree.mjs';
 const ROOT_INDEX = 'index.md';
 // How often a round waiting on the meeting routine's lease looks again.
 const LEASE_POLL_MS = 30000;
+// Ruling R41: how long a round waits for a lock a kit command holds, looking
+// again every LOCK_POLL_MS: the meeting routine's ticks can meet 09:30, 14:00
+// and 20:00, and it holds the lock for seconds.
+const LOCK_WAIT_MS = 150000;
+const LOCK_POLL_MS = 5000;
 
 // Used only when the configuration leaves the key out (ruling R10: a round
 // the owner said nothing about runs bounded). A key set to null is not
@@ -1209,21 +1218,33 @@ export async function runCurate(argv, io, t, deps = {}) {
     return `${/[.!?]$/.test(said) ? said : `${said}.`}${t('curate.unknown_cause', {})}`;
   };
 
-  // 3. The lock.
+  // 3. The lock. One a kit command holds (its holder is named) is waited for
+  // (ruling R41); --check, a diagnostic, never waits.
   onStep('lock');
-  try {
-    lock = acquireLock(root, { command: 'curate', env });
-  } catch (error) {
-    if (!(error instanceof GuardError)) throw error;
-    const reason = t(error.messageKey, error.params);
-    run.exit = error.exitCode;
-    // Held (the vault lock, or the legacy lock, exit 75) is a round
-    // postponed; every other refusal (a legacy lock bridge that cannot be
-    // used, no hard links, not a repository, a reclaim that died) is one no
-    // retry fixes, and is recorded as such, never as held.
-    run.reasonCode = error.exitCode === EXIT.TEMPFAIL ? 'lock_held' : 'lock_unusable';
-    run.reason = reason;
-    return finishRound({ run, io, log, stateDir, machine, env, started, lock: null, writeLastRun: true, check: parsed.check, notices });
+  const lockUntil = Date.now() + (parsed.check ? 0 : (deps.lockWaitMs ?? LOCK_WAIT_MS));
+  let lockWaitSaid = false;
+  while (lock === null) {
+    try {
+      lock = acquireLock(root, { command: 'curate', env });
+    } catch (error) {
+      if (!(error instanceof GuardError)) throw error;
+      const holder = error.code === 'LOCK_HELD' && typeof error.holder?.command === 'string' ? error.holder.command : null;
+      if (holder !== null && Date.now() < lockUntil) {
+        if (!lockWaitSaid) log('lock_wait', { command: holder });
+        lockWaitSaid = true;
+        await delay(Math.min(deps.lockPollMs ?? LOCK_POLL_MS, Math.max(0, lockUntil - Date.now())));
+        continue;
+      }
+      const reason = t(error.messageKey, error.params);
+      run.exit = error.exitCode;
+      // Held (the vault lock, or the legacy lock, exit 75) is a round
+      // postponed; every other refusal (a legacy lock bridge that cannot be
+      // used, no hard links, not a repository, a reclaim that died) is one no
+      // retry fixes, and is recorded as such, never as held.
+      run.reasonCode = error.exitCode === EXIT.TEMPFAIL ? 'lock_held' : 'lock_unusable';
+      run.reason = reason;
+      return finishRound({ run, io, log, stateDir, machine, env, started, lock: null, writeLastRun: true, check: parsed.check, notices });
+    }
   }
   recordFile = roundRecordPath(root, lock.token, env);
   log('start', { root, check: parsed.check });

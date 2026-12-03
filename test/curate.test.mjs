@@ -384,11 +384,12 @@ test('a model run that otherwise succeeded but leaves a required source open is 
   assert.equal(w.watermark(), null);
 });
 
-test('a lock held by a live process exits 75 naming it, and the round does nothing', () => {
+test('a lock held by a live process exits 75 naming it, and the round does nothing', async () => {
   const w = makeCurateWorld();
   const held = acquireLock(w.vault, { command: 'sync', env: w.env });
   try {
-    const r = w.curate();
+    // In this process, with ruling R41's wait for a kit command's lock cut short (a CLI run waits up to 150 s).
+    const r = await curateInProcess(w, [], { lockWaitMs: 60, lockPollMs: 10 });
     assert.equal(r.status, EXIT.TEMPFAIL, r.stderr);
     assert.match(r.stderr, new RegExp(`pid ${process.pid}`));
     assert.deepEqual(traces(w), NONE);

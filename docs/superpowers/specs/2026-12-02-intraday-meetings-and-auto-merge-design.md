@@ -264,7 +264,10 @@ discarded: the kit owns these trees and nobody works in them.
   it checks the lease under the lock, and when the lease is fresh it releases
   the lock while it waits, so the routine's own `propose` and `land` can take
   it. `prompt intraday` writes the lease only under the lock. So at most one
-  routine writes at a time.
+  routine writes at a time. A round that finds the kit lock itself held by a
+  kit command waits for it, polling, up to 150 seconds before it exits
+  `lock_held` (ruling R41): the routine's ticks can coincide with the round's
+  hours, and the routine holds the lock only for seconds.
 
 ### C. Auto-merge: the landing queue
 
