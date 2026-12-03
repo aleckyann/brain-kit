@@ -1,0 +1,242 @@
+// The daily round and the landing queue (spec part C), and the meeting
+// routine's lease (spec part B): the round lands what is queued before it
+// syncs, never starts its model while the queue still holds anything, lands
+// again after its model, and waits with the lock released while a routine's
+// lease is fresh. Run in this process, against test/helpers/curate-world.mjs
+// with `autoMerge` (a fake gh scripted per branch, the bare remote on this
+// machine), so a test can hand the round its waits and watch its steps.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { runCurate } from '../src/commands/curate.mjs';
+import { acquireLock } from '../src/guards/lock.mjs';
+import { LEASE_TTL_MS, leasePath, removeLease, writeLease } from '../src/intraday/lease.mjs';
+import { queuePath, readLanded, readQueue } from '../src/landing/queue.mjs';
+import { createTranslator } from '../src/lang.mjs';
+import { EXIT } from '../src/exit-codes.mjs';
+import { green } from './helpers/fake-gh-land.mjs';
+import { git } from './helpers/git-repo.mjs';
+import { FAKE, makeCurateWorld, note } from './helpers/curate-world.mjs';
+
+const t = createTranslator('en');
+const MERGE = { status: 0, stderr: '' };
+const merged = (commit) => green(commit, { state: 'MERGED', mergeable: 'UNKNOWN' });
+const red = (commit) => green(commit, { statusCheckRollup: [{ __typename: 'CheckRun', name: 'validate', status: 'COMPLETED', conclusion: 'FAILURE' }] });
+
+async function curateInProcess(w, deps = {}) {
+  assert.equal(w.machine.claude_bin, FAKE, 'this test must run the fake claude, never the real one');
+  const out = [];
+  const err = [];
+  const io = { stdout: { write: (s) => out.push(s) }, stderr: { write: (s) => err.push(s) } };
+  const status = await runCurate([], io, t, { env: w.env, cwd: w.vault, networkIntervalMs: 10, ...deps });
+  return { status, stdout: out.join(''), stderr: err.join('') };
+}
+
+const ghVerb = (w, verb) => w.ghCalls().filter((call) => call.args[0] === 'pr' && call.args[1] === verb);
+const modelRan = (w) => existsSync(w.files.stdinFile);
+const synced = (w) => existsSync(join(w.vault, '.git', 'FETCH_HEAD'));
+const queued = (w) => readQueue(w.vault, w.env);
+
+test('a queued green pull request is merged before sync and the round syncs onto it', async () => {
+  const w = makeCurateWorld({ autoMerge: true });
+  const commit = w.queuePr('bot/queued', { 'notes/landed.md': note('Landed') });
+  // The merge happens on the server: the remote's main moves to the queued commit.
+  w.landSpec({ 'bot/queued': { views: [green(commit), merged(commit)], merge: { ...MERGE, run: ['git', '--git-dir', w.remote, 'update-ref', 'refs/heads/main', commit] } } });
+  const steps = [];
+  const r = await curateInProcess(w, { onStep: (step) => steps.push(step) });
+  assert.equal(r.status, EXIT.OK, r.stderr);
+  assert.ok(steps.indexOf('landing') < steps.indexOf('sync'), steps.join(', '));
+  assert.deepEqual(ghVerb(w, 'merge').map((call) => call.args.slice(0, 4)), [['pr', 'merge', '7', '--merge']]);
+  assert.equal(existsSync(join(w.vault, 'notes/landed.md')), true, 'the round synced onto the merge, through the insteadOf rule');
+  assert.equal(git(w.vault, ['rev-parse', 'HEAD']).trim(), commit);
+  assert.equal(queued(w).entries.length, 0);
+  assert.deepEqual(w.lastRun().landing, { start: { landed: [7], kept: [], dropped: [], problem: null }, end: { landed: [], kept: [], dropped: [], problem: null } });
+  assert.equal(readLanded(w.vault, { env: w.env }).records[0].branch, 'bot/queued');
+  assert.ok(modelRan(w));
+});
+
+test('a queue still holding a pull request stops the round before the model, exit 75 landing_pending', async () => {
+  const w = makeCurateWorld({ autoMerge: true });
+  const commit = w.queuePr('bot/red');
+  w.landSpec({ 'bot/red': { views: [red(commit)], merge: MERGE } });
+  const r = await curateInProcess(w);
+  assert.equal(r.status, EXIT.TEMPFAIL, r.stderr);
+  const last = w.lastRun();
+  assert.equal(last.reasonCode, 'landing_pending');
+  assert.match(last.reason, /bot\/red \(checks_failed\)/);
+  assert.deepEqual(last.landing.start.kept, [{ branch: 'bot/red', reason: 'checks_failed' }]);
+  assert.equal(modelRan(w), false, 'no model');
+  assert.equal(synced(w), false, 'no sync');
+  assert.equal(ghVerb(w, 'merge').length, 0);
+  assert.equal(w.watermark(), null);
+  assert.equal(queued(w).entries.length, 1);
+  assert.deepEqual(w.notifications().map((call) => call.at(-1)), [last.reason]);
+  assert.deepEqual(w.roundFiles(), [], 'the lock is released');
+});
+
+test('the same landing_pending twice in a row notifies once', async () => {
+  const w = makeCurateWorld({ autoMerge: true });
+  const commit = w.queuePr('bot/red');
+  w.landSpec({ 'bot/red': { views: [red(commit)], merge: MERGE } });
+  assert.equal((await curateInProcess(w)).status, EXIT.TEMPFAIL);
+  assert.equal((await curateInProcess(w)).status, EXIT.TEMPFAIL);
+  assert.equal(w.lastRun().reasonCode, 'landing_pending');
+  assert.equal(w.notifications().length, 1, 'said once');
+  // The same branch held for another reason is a new condition.
+  w.landSpec({ 'bot/red': { views: [green(commit, { mergeable: 'CONFLICTING' })], merge: MERGE } });
+  assert.equal((await curateInProcess(w)).status, EXIT.TEMPFAIL);
+  assert.equal(w.notifications().length, 2);
+  assert.match(w.notifications()[1].at(-1), /bot\/red \(conflicting\)/);
+});
+
+test('the round\'s own pull request is landed at the end when green', async () => {
+  const w = makeCurateWorld({ autoMerge: true });
+  w.scenario({ actions: [{ write: { path: 'notes/meeting.md', content: note('Meeting') } }, w.proposeAction('notes/meeting.md')] });
+  const steps = [];
+  const r = await curateInProcess(w, {
+    onStep: (step) => {
+      steps.push(step);
+      if (step !== 'land') return;
+      // GitHub, once CI passed on the pull request the round just opened.
+      for (const entry of queued(w).entries) w.landSpec({ [entry.branch]: { views: [green(entry.commit), merged(entry.commit)], merge: MERGE } });
+    },
+  });
+  assert.equal(r.status, EXIT.OK, r.stderr);
+  const last = w.lastRun();
+  assert.equal(last.reasonCode, 'proposed');
+  assert.ok(steps.indexOf('cleanup') < steps.indexOf('land') && steps.indexOf('land') < steps.indexOf('watermark'), steps.join(', '));
+  assert.deepEqual(last.landing.end, { landed: [7], kept: [], dropped: [], problem: null });
+  assert.equal(queued(w).entries.length, 0);
+  assert.deepEqual(readLanded(w.vault, { env: w.env }).records.map((rec) => rec.branch), [last.proposed.branch]);
+  assert.equal(ghVerb(w, 'create').length, 1, 'propose opened it with the land script in place');
+  assert.deepEqual(w.notifications(), []);
+});
+
+test('a pull request still waiting at the end becomes a notice and leaves the exit alone', async () => {
+  const w = makeCurateWorld({ autoMerge: true });
+  w.scenario({ actions: [{ write: { path: 'notes/meeting.md', content: note('Meeting') } }, w.proposeAction('notes/meeting.md')] });
+  const r = await curateInProcess(w, {
+    landingDeps: { now: () => 0, sleep: async () => {}, maxWaitMs: 0 },
+    onStep: (step) => {
+      if (step !== 'land') return;
+      for (const entry of queued(w).entries) w.landSpec({ [entry.branch]: { views: [green(entry.commit, { statusCheckRollup: [] })], merge: MERGE } });
+    },
+  });
+  assert.equal(r.status, EXIT.OK, r.stderr);
+  const last = w.lastRun();
+  assert.deepEqual(last.landing.end.kept, [{ branch: last.proposed.branch, reason: 'checks_missing' }]);
+  const said = w.notifications().map((call) => call.at(-1));
+  assert.equal(said.length, 1);
+  assert.ok(said[0].includes(last.proposed.branch) && said[0].includes('checks_missing'), said[0]);
+  assert.deepEqual(w.watermark(), { transcripts: last.window.days.at(-1) }, 'the mark still moves');
+});
+
+test('a fresh lease makes the round wait with the lock released, then run', async () => {
+  const w = makeCurateWorld();
+  assert.equal(writeLease(w.vault, { env: w.env }).ok, true);
+  let lockFree = null;
+  let endedAt = null;
+  // The routine's own session: it takes the lock for its propose and land, then ends its lease.
+  const routine = setTimeout(() => {
+    try {
+      acquireLock(w.vault, { command: 'land', env: w.env }).release();
+      lockFree = true;
+    } catch {
+      lockFree = false;
+    }
+    removeLease(w.vault, { env: w.env });
+    endedAt = Date.now();
+  }, 200);
+  const steps = [];
+  const r = await curateInProcess(w, { leasePollMs: 20, onStep: (step) => steps.push(step) });
+  clearTimeout(routine);
+  assert.equal(r.status, EXIT.OK, r.stderr);
+  assert.equal(lockFree, true, 'the lock was free while the round waited');
+  assert.notEqual(endedAt, null, 'the round waited for the routine');
+  assert.ok(statSync(w.files.stdinFile).mtimeMs >= endedAt, 'the model started after the lease ended');
+  assert.deepEqual(steps.slice(0, 4), ['machine', 'lock', 'lease', 'network']);
+  assert.match(w.logText(), /lease_wait/);
+  assert.deepEqual(w.roundFiles(), []);
+});
+
+test('a lease a crashed session left behind holds the round only until it expires, not a poll longer', async () => {
+  const w = makeCurateWorld();
+  writeLease(w.vault, { env: w.env, ttlMs: 400 });
+  const started = Date.now();
+  const r = await curateInProcess(w, { leasePollMs: 60000 });
+  assert.equal(r.status, EXIT.OK, r.stderr);
+  assert.ok(Date.now() - started < 30000, 'the round woke at the expiry, not after the 60 s poll');
+  assert.match(w.logText(), /lease_wait/);
+  assert.ok(modelRan(w));
+});
+
+test('a stale lease does not delay the round', async () => {
+  for (const write of [
+    (w) => writeLease(w.vault, { env: w.env, now: new Date(Date.now() - LEASE_TTL_MS - 60000) }),
+    (w) => writeFileSync(leasePath(w.vault, w.env), 'not a lease\n'),
+  ]) {
+    const w = makeCurateWorld();
+    write(w);
+    const started = Date.now();
+    const r = await curateInProcess(w, { leasePollMs: 60000 });
+    assert.equal(r.status, EXIT.OK, r.stderr);
+    assert.ok(Date.now() - started < 30000);
+    assert.doesNotMatch(w.logText(), /lease_wait/);
+    assert.ok(modelRan(w));
+  }
+});
+
+test('a lease still fresh when the wait ends postpones the round, exit 75 lease_held, before the network', async () => {
+  const w = makeCurateWorld();
+  writeLease(w.vault, { env: w.env });
+  const r = await curateInProcess(w, { leasePollMs: 20, leaseTtlMs: 150 });
+  assert.equal(r.status, EXIT.TEMPFAIL, r.stderr);
+  assert.equal(w.lastRun().reasonCode, 'lease_held');
+  assert.equal(existsSync(w.networkMarker), false);
+  assert.equal(modelRan(w), false);
+  assert.deepEqual(w.roundFiles(), [], 'the lock is released');
+  assert.equal(w.notifications().length, 1);
+});
+
+test('a lock another command keeps through the whole wait postpones the round, exit 75 lock_held', async () => {
+  const w = makeCurateWorld();
+  writeLease(w.vault, { env: w.env });
+  let held = null;
+  const routine = setTimeout(() => {
+    held = acquireLock(w.vault, { command: 'land', env: w.env });
+    removeLease(w.vault, { env: w.env });
+  }, 50);
+  const r = await curateInProcess(w, { leasePollMs: 20, leaseTtlMs: 300 });
+  clearTimeout(routine);
+  held?.release();
+  assert.equal(r.status, EXIT.TEMPFAIL, r.stderr);
+  assert.notEqual(held, null);
+  assert.equal(w.lastRun().reasonCode, 'lock_held');
+  assert.equal(modelRan(w), false);
+});
+
+test('with auto_merge off no gh pr view is called', async () => {
+  const w = makeCurateWorld({ autoMerge: true, config: (c) => { c.git.auto_merge = false; } });
+  const commit = w.queuePr('bot/red');
+  w.landSpec({ 'bot/red': { views: [red(commit)], merge: MERGE } });
+  const r = await curateInProcess(w);
+  assert.equal(r.status, EXIT.OK, r.stderr);
+  assert.deepEqual(w.ghCalls(), []);
+  assert.deepEqual(w.lastRun().landing, { start: null, end: null });
+  assert.ok(modelRan(w), 'a queue means nothing to a vault that does not land');
+});
+
+test('an unreadable queue stops the round with landing_pending', async () => {
+  const w = makeCurateWorld({ autoMerge: true });
+  writeFileSync(queuePath(w.vault, w.env), '{ not json');
+  const r = await curateInProcess(w);
+  assert.equal(r.status, EXIT.TEMPFAIL, r.stderr);
+  const last = w.lastRun();
+  assert.equal(last.reasonCode, 'landing_pending');
+  assert.match(last.reason, /queue_unreadable/);
+  assert.equal(last.landing.start.problem, 'queue_unreadable');
+  assert.equal(modelRan(w), false);
+  assert.equal(synced(w), false);
+  assert.deepEqual(w.ghCalls(), []);
+});

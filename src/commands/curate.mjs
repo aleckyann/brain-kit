@@ -14,12 +14,20 @@
 //       source unknown, off, or with nothing to read: exit 1), --dry says
 //       so in words, with the round's own sentence, and exits 1 too
 //    3. take the vault lock; held: exit 75 naming the holder
+//   3b. while the meeting routine's lease is fresh, wait for it with the lock
+//       released (the routine's propose and land take it), looking again
+//       every deps.leasePollMs under the lock; still fresh after a lease's
+//       lifetime: exit 75 (lease_held)
 //    4. wait for the network; none: exit 69 (did_not_wait is a note, R14)
 //   4b. an index.lock that cannot belong to a live git command (empty, over
 //       10 minutes old, no operation half done, a clean tree) is moved aside,
 //       never deleted, and the move is recorded in the round's `repairs`;
 //       any other lock stays, and this step never ends the round
 //       (incident 06/10/2026)
+//   4c. with git.auto_merge in the working tree's configuration, land the
+//       queue (src/landing/land.mjs); anything still queued, or a queue that
+//       cannot be read: exit 75 (landing_pending), notified once per pending
+//       set, before any model
 //    5. sync in process, under the round's lock; diverged: 1; postponed: 75;
 //       a lost network to the remote: 69 (sync_offline); failed: 1
 //    6. only now load the configuration and check the prompt it names and
@@ -73,6 +81,9 @@
 //       more without those sources, never twice
 //   14. read evidence, the sources line and the round record
 //   15. bring what the round proposed back to HEAD's content, byte-proved
+//  15b. with git.auto_merge, land the queue again, the round's own pull
+//       request included; what stays queued is a notice, sent when the kept
+//       set changed since the last round, and never changes the exit
 //   16. the exit code, first match wins: isolation 1; an expired login 69
 //       (auth_expired, the reason saying to log in again with /login); a
 //       spent usage limit 75 (usage_limited, the reason saying when it
@@ -100,7 +111,9 @@
 // one.
 //
 // `deps` carries the environment, the working directory, the clock, the
-// network wait's timing, a step observer, the round's kill timer
+// network wait's timing, the lease wait's (`leasePollMs`, `leaseTtlMs`), the
+// landing step's options (`landingDeps`, handed to landQueue), a step
+// observer, the round's kill timer
 // (`roundTimeoutMs`, which overrides curate.timeout_minutes) and a wrapper
 // for the model's launcher (`runModel`, handed the very options the real
 // one gets, so a test can see that no kill timer is armed), for the tests.
@@ -110,6 +123,7 @@ import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { homedir, constants as osConstants } from 'node:os';
 import { join, resolve, sep } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { isWindows, withPathPrefix } from '../platform.mjs';
 import { EXIT } from '../exit-codes.mjs';
 import { CONFIG_FILENAME, ConfigError, MACHINE_FILENAME, loadConfig, loadMachine } from '../config.mjs';
@@ -146,8 +160,13 @@ import { parseRoundRecord, roundRecordPath } from './propose.mjs';
 import { proposedMatch, restoreMatching } from '../guards/proposed.mjs';
 import { promptOutsideVault, renderCuratePrompt } from './prompt.mjs';
 import { privacyLine } from '../privacy-policy.mjs';
+import { landQueue } from '../landing/land.mjs';
+import { readQueue } from '../landing/queue.mjs';
+import { LEASE_TTL_MS, readLease } from '../intraday/lease.mjs';
 
 const ROOT_INDEX = 'index.md';
+// How often a round waiting on the meeting routine's lease looks again.
+const LEASE_POLL_MS = 30000;
 
 // Used only when the configuration leaves the key out (ruling R10: a round
 // the owner said nothing about runs bounded). A key set to null is not
@@ -938,6 +957,38 @@ export function knownStates(previous) {
   return out;
 }
 
+// ---------------------------------------------------------------- landing
+
+// One pass of the landing step (spec part C), never thrown: what last-run
+// keeps of it, and what the queue still holds afterwards as `branch
+// (reason)`, read from the file again so a queue that cannot be read counts
+// as held, never as empty (fail-closed).
+async function landingPass(root, config, env, landingDeps, log) {
+  let result;
+  try {
+    result = await landQueue(root, { config, env, ...landingDeps });
+  } catch (error) {
+    log('landing_failed', { detail: error instanceof Error ? error.message : String(error) });
+    result = { landed: [], kept: [], dropped: [], problem: 'landing_failed' };
+  }
+  const queue = readQueue(root, env);
+  const why = new Map(result.kept.map((k) => [k.branch, k.reason]));
+  const held = queue.state === 'invalid' || queue.state === 'unreadable'
+    ? [`${queue.file} (queue_unreadable)`]
+    : queue.entries.map((e) => `${e.branch} (${why.get(e.branch) ?? 'not_landed'})`).sort();
+  return { summary: { landed: result.landed.map((r) => r.number), kept: result.kept, dropped: result.dropped, problem: result.problem }, held };
+}
+
+// Why the queue stopped the round, in the language of the `t` handed in.
+function landingPendingReason(t, held) {
+  return t('curate.reason.landing_pending', { branches: held });
+}
+
+// A kept set as one comparable value, whatever order it was kept in.
+function keptKey(kept) {
+  return (Array.isArray(kept) ? kept : []).map((k) => `${k?.branch} ${k?.reason}`).sort().join('\n');
+}
+
 // The environment the model runs with: the caller's, the round's token
 // (so the `propose` it runs joins the round's lock), and machine.path_extra
 // in front of PATH.
@@ -1057,6 +1108,8 @@ export async function runCurate(argv, io, t, deps = {}) {
     mode: null, relaunched: false, notConfigured: [], userRules: null, connectorStates: knownStates(previousRun),
     unknownCause: undefined,
     repairs: [],
+    // Each landing pass (steps 4c and 15b), null when it did not run.
+    landing: { start: null, end: null },
   };
   // The notifications this round owes besides the one for a non-zero exit:
   // one per best-effort connector source whose state changed.
@@ -1141,7 +1194,49 @@ export async function runCurate(argv, io, t, deps = {}) {
       }
     }
   }
-  return finishRound({ run, io, log, stateDir, machine, env, started, lock, writeLastRun: !parsed.check, check: parsed.check, notices });
+  return finishRound({ run, io, log, stateDir, machine, env, started, lock, writeLastRun: !parsed.check, check: parsed.check, notices, previous: previousRun });
+
+  // 3b (spec part B). A fresh lease is a meeting routine session at work. The
+  // round waits with the lock released, so the routine's propose and land can
+  // take it, and looks again under the lock: the routine writes its lease only
+  // under the lock, so a round that goes on never runs beside one. A lease
+  // lives at most LEASE_TTL_MS; one still fresh after that long is a newer
+  // run's, and the round is postponed rather than run beside it. Re-acquiring
+  // gives a new token, so the round record's path follows it.
+  async function waitForLease() {
+    const pollMs = deps.leasePollMs ?? LEASE_POLL_MS;
+    const until = Date.now() + (deps.leaseTtlMs ?? LEASE_TTL_MS);
+    let expiresAt = null;
+    for (;;) {
+      if (lock !== null) {
+        const lease = readLease(root, { env, now: new Date() });
+        if (lease.state !== 'fresh') break;
+        if (Date.now() >= until) return fail(EXIT.TEMPFAIL, 'lease_held', t('curate.lease_held', {}));
+        if (expiresAt === null) log('lease_wait', { expiresAt: lease.expiresAt });
+        expiresAt = Date.parse(lease.expiresAt);
+        lock.release();
+        lock = null;
+      }
+      // No poll sleeps past the lease's own expiry (a crashed session's lease
+      // frees the round as it ends) or past the end of the wait.
+      const left = expiresAt - Date.now();
+      await delay(Math.max(0, Math.min(pollMs, until - Date.now(), left > 0 ? left : pollMs)), undefined, { signal: controller.signal }).catch(() => {});
+      if (interrupted) return fail(EXIT.FAILURE, 'interrupted', t('curate.interrupted', { signal: interrupted }));
+      try {
+        lock = acquireLock(root, { command: 'curate', env });
+      } catch (error) {
+        if (!(error instanceof GuardError)) throw error;
+        // Held: the routine's own propose or land, most likely; look again.
+        if (error.exitCode === EXIT.TEMPFAIL && Date.now() < until) continue;
+        return fail(error.exitCode, error.exitCode === EXIT.TEMPFAIL ? 'lock_held' : 'lock_unusable', t(error.messageKey, error.params));
+      }
+    }
+    if (expiresAt !== null) {
+      recordFile = roundRecordPath(root, lock.token, env);
+      log('lease_done', {});
+    }
+    return null;
+  }
 
   async function roundUnderLock() {
     // Digests a round killed outright left behind (step 18). Never in a
@@ -1154,6 +1249,11 @@ export async function runCurate(argv, io, t, deps = {}) {
         log('digests_not_swept', { code: error.code ?? null });
       }
     }
+
+    // 3b. The meeting routine's lease.
+    onStep('lease');
+    const leaseExit = await waitForLease();
+    if (leaseExit !== null) return leaseExit;
 
     // 4. The network.
     onStep('network');
@@ -1187,6 +1287,29 @@ export async function runCurate(argv, io, t, deps = {}) {
       io.stdout.write(`${t('curate.index_lock_moved', { to: lockMove.to, minutes: lockMove.ageMinutes })}\n`);
     } else if (lockMove.skipped !== 'absent') {
       log('index_lock_kept', lockMove);
+    }
+
+    // 4c. The landing queue (spec part C), before sync, so the round syncs
+    // onto what it merged. The configuration is the working tree's, unsynced;
+    // one that cannot be loaded skips this, and step 6 says why. Whatever is
+    // still queued afterwards stops the round before its model: a record
+    // waiting to land is never captured twice.
+    onStep('landing');
+    let local = null;
+    try {
+      local = loadConfig(root);
+    } catch {
+      // step 6 says why, from the synced configuration
+    }
+    if (local?.git?.auto_merge === true) {
+      const { summary, held } = await landingPass(root, local, env, deps.landingDeps, log);
+      run.landing.start = summary;
+      log('landing', summary);
+      if (held.length > 0) {
+        const lang = SUPPORTED_LANGS.includes(local.lang) ? local.lang : 'en';
+        return fail(EXIT.TEMPFAIL, 'landing_pending', landingPendingReason(createTranslator(lang), held));
+      }
+      if (interrupted) return fail(EXIT.FAILURE, 'interrupted', t('curate.interrupted', { signal: interrupted }));
     }
 
     // 5. Sync, under the lock this round holds.
@@ -1858,6 +1981,20 @@ export async function runCurate(argv, io, t, deps = {}) {
     }
     run.leftovers = dirtyPaths(root, { env });
 
+    // 15b. The queue again, the round's own pull request included, now that
+    // the model is done. What stays queued is said once, as a notice, when
+    // the kept set changed since the last round's; it never changes the exit
+    // (the next round's step 4c stops on it).
+    onStep('land');
+    if (config.git?.auto_merge === true) {
+      const { summary } = await landingPass(root, config, env, deps.landingDeps, log);
+      run.landing.end = summary;
+      log('land', summary);
+      if (keptKey(summary.kept) !== keptKey(previousRun?.landing?.end?.kept)) {
+        for (const k of summary.kept) notices.push(t('curate.notice_landing_kept', { branch: k.branch, reason: k.reason }));
+      }
+    }
+
     // 16. The exit, first match wins.
     // Success is the CLI's own exit 0 with no signal (review finding I5: a
     // CLI killed by a signal nobody in the round sent is never a success)
@@ -2051,8 +2188,11 @@ function notify(machine, env, log, text) {
 }
 
 // `notices` are the round's other notifications (a best-effort connector
-// source whose state changed), sent whatever the exit, one each.
-function finishRound({ run, io, log, stateDir, machine, env, started, lock, writeLastRun, check, notices = [] }) {
+// source whose state changed, a pull request kept in the landing queue),
+// sent whatever the exit, one each. `previous` is the last round's record:
+// a queue that stops this round exactly as it stopped that one (same
+// branches, same reasons) is not notified again.
+function finishRound({ run, io, log, stateDir, machine, env, started, lock, writeLastRun, check, notices = [], previous = null }) {
   run.durationMs = Date.now() - started;
   pruneLogs(stateDir, machine);
   const exit = run.exit ?? EXIT.FAILURE;
@@ -2080,7 +2220,8 @@ function finishRound({ run, io, log, stateDir, machine, env, started, lock, writ
   }
   log('exit', { exit, reasonCode: run.reasonCode, reason: run.reason, check });
   if (lock !== null) lock.release();
-  if (exit !== EXIT.OK) notify(machine, env, log, run.reason ?? String(exit));
+  const samePending = run.reasonCode === 'landing_pending' && previous?.reasonCode === 'landing_pending' && previous.reason === run.reason;
+  if (exit !== EXIT.OK && !samePending) notify(machine, env, log, run.reason ?? String(exit));
   for (const text of notices) {
     log('notify_state', { text });
     notify(machine, env, log, text);
