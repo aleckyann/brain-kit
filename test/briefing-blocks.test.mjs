@@ -70,7 +70,7 @@ function facts(over = {}) {
     },
     connectorStates: { calendar: { state: 'needs_auth', at: '2026-09-24T09:30:00Z', atHuman: '24/09/2026 09:30' } },
     incidents: { open: [], repairs: [], corrupt: 0, problem: null },
-    landed: { since: '2026-09-24T09:00:00.000Z', records: [{ at: '2026-09-25T06:00:00.000Z', number: 8, title: 'record of 25/09', url: 'https://example.invalid/pr/8', branch: 'curador/8', commit: 'b'.repeat(40) }], pending: ['curador/held'], problem: null },
+    landed: { since: '2026-09-24T09:00:00.000Z', records: [{ at: '2026-09-25T06:00:00.000Z', number: 8, title: 'record of 25/09', url: 'https://example.invalid/pr/8', branch: 'curador/8', commit: 'b'.repeat(40) }], pending: [{ branch: 'curador/held', reason: null }], problem: null, silent: null },
     marks: { sources: {}, problem: null },
     openPullRequests: { ok: true, reason: null, detail: null, items: [{ number: 7, title: 'curation of 24/09', url: 'https://example.invalid/pr/7', createdHuman: '24/09/2026' }] },
     stale: { ok: true, reason: null, count: 1, notes: [{ path: 'projects/old.md', staleAfter: '2026-09-01', staleAfterHuman: '01/09/2026' }] },

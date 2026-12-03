@@ -472,12 +472,14 @@ function landedBlock(landed, { t, tz }) {
 }
 
 function landedLines(landed, t, tz) {
+  // M3: one found merged (by a person, or a merge whose answer was lost) is never said as the kit's.
   const merged = landed.records.length > 0
-    ? landed.records.map((r) => t('briefing.landed_item', { number: r.number, title: r.title, url: r.url }))
+    ? landed.records.map((r) => t(r.found_merged === true ? 'briefing.landed_found_merged' : 'briefing.landed_item', { number: r.number, title: r.title, url: r.url }))
     : [t('briefing.landed_none')];
   // Ruling R39: a meeting routine that has read nothing for a day is said here, where the owner reads what landed.
   const silent = landed.silent ? [t('briefing.landed_silent', { since: humanInstant(landed.silent.since, tz) ?? landed.silent.since, outcome: landed.silent.outcome ?? '-' })] : [];
-  return [...merged, ...landed.pending.map((branch) => t('briefing.landed_pending', { branch })), ...silent];
+  const held = landed.pending.map((p) => (p.reason === null ? t('briefing.landed_pending', { branch: p.branch }) : t('briefing.landed_pending_reason', { branch: p.branch, reason: p.reason })));
+  return [...merged, ...held, ...silent];
 }
 
 function blindSpotsBlock(readList, log, { t }) {

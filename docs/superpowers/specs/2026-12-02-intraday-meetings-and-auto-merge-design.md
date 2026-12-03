@@ -322,7 +322,12 @@ does not lets the routine write nothing, or write and block every run.
 A kit briefing block, `landed`: what the kit merged since the previous briefing
 (from the landed log; a cursor written when `prompt briefing` renders, first
 time the last 24 hours), with number, title and link, and the pull requests the
-queue still holds with their reason. With the meeting routine on, one more
+queue still holds with their reason: the one the most recent record that names
+the branch gives it (the daily round's starting or closing landing in
+`last-run.json`, or the routine's kept entries in `last-run-intraday.json`),
+none when no record does (ruling R40). A record found already merged (a merge
+by a person, or one whose answer was lost) is said as found merged, never as
+merged by the kit, here and in `land`'s output (M3). With the meeting routine on, one more
 line when its last good run is more than 24 hours old, or it has records but
 never had one: "the meeting routine has read nothing since DD/MM/YYYY HH:MM
 (last outcome: ...)" (ruling R39). In the default block list of both packs.

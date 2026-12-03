@@ -60,7 +60,8 @@ test('landed with no cursor looks back 24 hours, and with nothing landed says no
 test('landed names the branches the queue still holds', () => {
   const r = repo();
   enqueue(r.dir, { branch: 'curador/held', commit: 'c'.repeat(40), at: '2026-12-02T10:00:00.000Z', opened: true });
-  assert.deepEqual(facts(r).pending, ['curador/held']);
+  // Ruling R40: each with its reason, null when no record names one.
+  assert.deepEqual(facts(r).pending, [{ branch: 'curador/held', reason: null }]);
 });
 
 test('a corrupt landed log is said, not hidden', () => {
@@ -174,4 +175,66 @@ test('landed says nothing of the routine within 24 hours or with it off; with no
   assert.deepEqual(landedFacts({ root: r.dir, stateDir: r.state, now: NOW, env: ENV, config: ROUTINE_ON }).silent, { since: '2026-11-30T09:00:00.000Z', outcome: 'connector_missing' });
   const none = repo();
   assert.equal(landedFacts({ root: none.dir, stateDir: none.state, now: NOW, env: ENV, config: ROUTINE_ON }).silent, null, 'no record yet: nothing to say');
+});
+
+// Ruling R40: a held pull request shows the reason the most recent record gives it.
+function renderLanded(landed, lang) {
+  const config = JSON.parse(readFileSync(join(KIT_ROOT, 'lang', lang, 'config.defaults.json'), 'utf8'));
+  config.lang = lang;
+  config.vault.timezone = 'UTC';
+  const { blocks, problems } = briefingBlocks({ ...config, briefing: { ...config.briefing, blocks: ['landed'] } }, '/nowhere');
+  return renderBlocks({ blocks, problems, facts: { landed, pending: { overdue: [], today: [], upcoming: [], undated: [], problems: [] } }, config, root: '/nowhere', t: createTranslator(lang), kit: 'kit', log: 'log.md' });
+}
+
+test('landed gives each held branch the reason of the most recent record that names it', () => {
+  const r = repo();
+  for (const branch of ['curador/held', 'curador/routine', 'curador/quiet']) {
+    enqueue(r.dir, { branch, commit: 'c'.repeat(40), at: '2026-12-02T08:00:00.000Z', opened: true });
+  }
+  // The daily round started at 09:30 and closed its landing 30 minutes later.
+  writeFileSync(join(r.state, 'last-run.json'), JSON.stringify({
+    at: '2026-12-02T09:30:00.000Z', durationMs: 1800000, landing: {
+      start: { landed: [], kept: [{ branch: 'curador/held', reason: 'checks_pending' }], dropped: [], problem: null },
+      end: { landed: [], kept: [{ branch: 'curador/held', reason: 'checks_failed' }], dropped: [], problem: null },
+    },
+  }));
+  // The meeting routine's last close, at 09:45 and so before the round's closing landing.
+  writeFileSync(join(r.state, 'last-run-intraday.json'), JSON.stringify({
+    at: '2026-12-02T09:45:00.000Z', outcome: 'captured', reason: null, landed: [], queued: ['curador/held', 'curador/routine'], needsPerson: [],
+    kept: [{ branch: 'curador/held', reason: 'view_failed' }, { branch: 'curador/routine', reason: 'conflicting' }],
+  }));
+  const got = facts(r);
+  assert.deepEqual(got.pending, [
+    { branch: 'curador/held', reason: 'checks_failed' },
+    { branch: 'curador/routine', reason: 'conflicting' },
+    { branch: 'curador/quiet', reason: null },
+  ]);
+  for (const lang of ['en', 'pt-BR']) {
+    const t = createTranslator(lang);
+    const text = renderLanded(got, lang);
+    assert.ok(text.includes(t('briefing.landed_pending_reason', { branch: 'curador/held', reason: 'checks_failed' })), `${lang}: ${text}`);
+    assert.ok(text.includes(t('briefing.landed_pending', { branch: 'curador/quiet' })), lang);
+  }
+});
+
+test('a record of the meeting routine without kept entries still gives its reasons through needsPerson', () => {
+  const r = repo();
+  enqueue(r.dir, { branch: 'curador/red', commit: 'c'.repeat(40), at: '2026-12-02T08:00:00.000Z', opened: true });
+  writeFileSync(join(r.state, 'last-run-intraday.json'), JSON.stringify({ at: '2026-12-02T09:45:00.000Z', outcome: 'captured', reason: null, landed: [], queued: ['curador/red'], needsPerson: ['curador/red:checks_failed'] }));
+  assert.deepEqual(facts(r).pending, [{ branch: 'curador/red', reason: 'checks_failed' }]);
+});
+
+// M3: a pull request found already merged (by a person, or a merge whose answer was lost) is never "merged by the kit".
+test('landed says a pull request found merged as found merged, never as merged by the kit', () => {
+  const r = repo();
+  appendLanded(r.dir, rec(6, '2026-12-02T08:00:00.000Z', { found_merged: true }));
+  appendLanded(r.dir, rec(7, '2026-12-02T09:00:00.000Z'));
+  const got = facts(r);
+  for (const lang of ['en', 'pt-BR']) {
+    const t = createTranslator(lang);
+    const text = renderLanded(got, lang);
+    assert.ok(text.includes(t('briefing.landed_found_merged', { number: 6, title: 'curation 6', url: 'https://example.invalid/pr/6' })), `${lang}: ${text}`);
+    assert.ok(!text.includes(t('briefing.landed_item', { number: 6, title: 'curation 6', url: 'https://example.invalid/pr/6' })), lang);
+    assert.ok(text.includes(t('briefing.landed_item', { number: 7, title: 'curation 7', url: 'https://example.invalid/pr/7' })), lang);
+  }
 });

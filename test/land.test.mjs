@@ -422,3 +422,17 @@ test('land leaves a dirty checkout as it is, and says why; with nothing landed i
   assert.equal(out.code, EXIT.DEGRADED);
   assert.ok(!out.stdout.includes("The vault's checkout"), out.stdout);
 });
+
+// M3: a merge the kit did not make now is said as found merged, and a pull request merged or
+// closed on GitHub is no longer "left to a person".
+test('a pull request found already merged is said as found merged, and leaving the queue is no hand-off', async () => {
+  const w = world();
+  const run = await land(w, ok(w, (c) => [merged(c)]));
+  assert.equal(run.code, EXIT.OK, run.stderr);
+  assert.ok(run.stdout.includes(t('land.found_merged', { number: 7, title: 'Record', url: 'https://example.invalid/ana/vault/pull/7' })), run.stdout);
+  assert.ok(!run.stdout.includes(t('land.landed', { number: 7, title: 'Record', url: 'https://example.invalid/ana/vault/pull/7' })), run.stdout);
+  assert.ok(run.stdout.includes(t('land.dropped', { branch: BR })), run.stdout);
+  for (const lang of ['en', 'pt-BR']) {
+    assert.doesNotMatch(createTranslator(lang)('land.dropped', { branch: BR }), lang === 'en' ? /to a person/ : /para uma pessoa/, lang);
+  }
+});

@@ -207,7 +207,9 @@ function incidentFacts(stateDir, now, tz) {
 
 // What the kit merged since the previous briefing (the cursor `prompt
 // briefing` writes; the last 24 hours the first time) and the branches the
-// landing queue still holds. Never throws: a log that cannot be read is a
+// landing queue still holds, each `{ branch, reason }` with the reason the
+// most recent record gives it (ruling R40, heldReasons), null when none does.
+// Never throws: a log that cannot be read is a
 // `problem` code, and a corrupt line is counted into one. `silent` (ruling
 // R39): with the meeting routine on in `config`, the last good run it
 // recorded when that is more than a day old, or its first record when it never
@@ -231,7 +233,37 @@ export function landedFacts({ root, stateDir, now, env, config = null }) {
   }
   const queue = readLandingQueue(root, env);
   if (problem === null && (queue.state === 'invalid' || queue.state === 'unreadable')) problem = `queue_${queue.state}`;
-  return { since: since.toISOString(), records, pending: queue.entries.map((entry) => entry.branch), problem, silent: routineSilence(config, stateDir, now) };
+  const reasons = heldReasons(stateDir);
+  const pending = queue.entries.map((entry) => ({ branch: entry.branch, reason: reasons.get(entry.branch) ?? null }));
+  return { since: since.toISOString(), records, pending, problem, silent: routineSilence(config, stateDir, now) };
+}
+
+// Each branch's reason from the most recent record that names it: the daily
+// round's last-run (its starting landing at `at`, its closing one at `at` plus
+// `durationMs`) and the meeting routine's last close (its kept entries, else
+// its needsPerson pairs). A record that cannot be read names nothing.
+function heldReasons(stateDir) {
+  const mentions = [];
+  let daily = null;
+  try {
+    daily = JSON.parse(readFileSync(join(stateDir, STATE_FILES.LAST_RUN), 'utf8'));
+  } catch {
+    // No round yet, or one that cannot be read.
+  }
+  if (isPlainObject(daily)) {
+    const at = Date.parse(daily.at);
+    mentions.push([at, daily.landing?.start?.kept], [at + (Number.isFinite(daily.durationMs) ? daily.durationMs : 0), daily.landing?.end?.kept]);
+  }
+  const routine = readIntradayRun(stateDir);
+  if (routine !== null) {
+    const pairs = Array.isArray(routine.needsPerson) ? routine.needsPerson.filter((p) => typeof p === 'string').map((p) => ({ branch: p.slice(0, p.lastIndexOf(':')), reason: p.slice(p.lastIndexOf(':') + 1) })) : [];
+    mentions.push([Date.parse(routine.at), Array.isArray(routine.kept) ? routine.kept : pairs]);
+  }
+  const reasons = new Map();
+  for (const [, kept] of mentions.filter(([at, kept]) => !Number.isNaN(at) && Array.isArray(kept)).sort((a, b) => a[0] - b[0])) {
+    for (const k of kept) if (typeof k?.branch === 'string' && typeof k?.reason === 'string') reasons.set(k.branch, k.reason);
+  }
+  return reasons;
 }
 
 function routineSilence(config, stateDir, now) {

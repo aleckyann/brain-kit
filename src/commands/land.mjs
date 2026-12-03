@@ -70,7 +70,8 @@ export async function runLand(argv, io, t, deps = {}) {
       io.stderr.write(`${t('land.queue_unreadable')}\n`);
       return EXIT.FAILURE;
     }
-    for (const r of landed) io.stdout.write(`${t('land.landed', { number: r.number, title: r.title, url: r.url })}\n`);
+    // M3: a pull request found already merged is never said as merged by this run.
+    for (const r of landed) io.stdout.write(`${t(r.found_merged === true ? 'land.found_merged' : 'land.landed', { number: r.number, title: r.title, url: r.url })}\n`);
     for (const branch of dropped) io.stdout.write(`${t('land.dropped', { branch })}\n`);
     for (const k of kept) io.stderr.write(`${t('land.kept', { branch: k.branch, reason: k.reason })}\n`);
     return kept.length > 0 ? EXIT.DEGRADED : EXIT.OK;
