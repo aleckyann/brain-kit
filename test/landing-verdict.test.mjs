@@ -45,6 +45,14 @@ test('an agent instruction file is kept at any depth', () => {
   assert.deepEqual(verdict({}, { paths: ['notes/claude-notes.md'] }), { action: 'merge', reason: 'ok' });
 });
 
+test('instruction file names match case-insensitively, CLAUDE.local.md included', () => {
+  for (const p of ['notes/claude.md', 'notes/CLAUDE.local.md', 'notes/Agents.MD']) assert.deepEqual(verdict({}, { paths: [p] }), keep('instruction_file'), p);
+});
+
+test('a symlink or gitlink among the paths is not_regular_file', () => {
+  assert.deepEqual(verdict({}, { paths: ['notes/a.md', { irregular: 'notes/x.md' }] }), keep('not_regular_file'));
+});
+
 test('every check must pass', () => {
   assert.equal(checksState([ok, { status: 'COMPLETED', conclusion: 'FAILURE' }]), 'failed');
   assert.equal(checksState([ok, { status: 'IN_PROGRESS', conclusion: '' }]), 'pending');

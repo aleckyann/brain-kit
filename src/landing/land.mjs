@@ -13,15 +13,27 @@ const MIN_MERGE_MS = 15000;
 
 // The paths the queued commit changes against where it left the default branch,
 // from the local repository (gh's file list hides the origin of a rename), made
-// vault-relative: null inside the list for a path outside the vault; null for
-// the whole list when the commit is not here.
-function changedPaths(root, found, commit, prefix, env) {
-  if (runGit(root, ['cat-file', '-e', `${commit}^{commit}`], { env }).status !== 0) return null;
-  const base = runGit(root, ['merge-base', found.ref, commit], { env });
+// vault-relative: null inside the list for a path outside the vault, { irregular }
+// for one that is not a regular file or a deletion on the new side (a symlink or a gitlink);
+// null for the whole list when the commit is not here. Replacement objects are
+// ignored and plumbing is used, so no configuration or `git replace` changes what is listed.
+function changedPaths(root, ref, commit, prefix, env) {
+  const git = (args) => runGit(root, ['--no-replace-objects', ...args], { env });
+  if (git(['cat-file', '-e', `${commit}^{commit}`]).status !== 0) return null;
+  const base = git(['merge-base', ref, commit]);
   if (base.status !== 0) return null;
-  const diff = runGit(root, ['diff', '--no-renames', '--name-only', '-z', base.stdout.trim(), commit], { env });
+  const diff = git(['diff-tree', '-r', '--no-renames', '--ignore-submodules=none', '--raw', '-z', base.stdout.trim(), commit]);
   if (diff.status !== 0) return null;
-  return diff.stdout.split('\0').filter((p) => p !== '').map((p) => (p.startsWith(prefix) ? p.slice(prefix.length) : null));
+  const tokens = diff.stdout.split('\0');
+  const paths = [];
+  for (let i = 0; i + 1 < tokens.length; i += 2) {
+    const newMode = tokens[i].split(' ')[1];
+    const path = tokens[i + 1];
+    const regular = newMode === '100644' || newMode === '100755' || newMode === '000000';
+    if (!path.startsWith(prefix)) paths.push(null);
+    else paths.push(regular ? path.slice(prefix.length) : { irregular: path.slice(prefix.length) });
+  }
+  return paths;
 }
 
 export async function landQueue(root, {
@@ -32,10 +44,12 @@ export async function landQueue(root, {
   if (config.git?.auto_merge !== true) return result;
   const queue = readQueue(root, env);
   if (queue.state === 'invalid' || queue.state === 'unreadable') return { ...result, problem: 'queue_unreadable' };
-  const found = defaultBranch(root, { env });
+  const found = defaultBranch(root, { env }) ?? { bare: null, ref: null };
   const options = { autoMergePaths: config.git.auto_merge_paths ?? [], ci: config.git.ci, defaultBranch: found.bare };
   // The repository gh is told to ask about: the one the default branch's remote names, as verify does.
   const upstream = found.bare === null ? { local: true } : defaultBranchUpstream(root, found, { env });
+  // The diff base must be that same remote's tracking ref, never a local branch.
+  const baseRef = !upstream.local && found.ref === `refs/remotes/${upstream.remote}/${found.bare}` ? found.ref : null;
   const repo = upstream.local ? null : githubRepoOf(remoteUrl(root, upstream.remote, env));
   const prefixed = runGit(root, ['rev-parse', '--show-prefix'], { env });
   const prefix = prefixed.status === 0 ? prefixed.stdout.replace(/\n$/, '') : null;
@@ -72,7 +86,7 @@ export async function landQueue(root, {
 
   for (const entry of queue.entries) {
     if (now() >= deadline) { keep(entry.branch, 'deadline'); continue; }
-    if (found.bare === null || found.ref === null) { keep(entry.branch, 'no_default_branch'); continue; }
+    if (found.bare === null || baseRef === null) { keep(entry.branch, 'no_default_branch'); continue; }
     if (repo === null) { keep(entry.branch, 'no_repo'); continue; }
     if (prefix === null) { keep(entry.branch, 'no_default_branch'); continue; }
     let paths;
@@ -80,7 +94,7 @@ export async function landQueue(root, {
       if (now() >= deadline) { keep(entry.branch, 'deadline'); break; }
       const pr = view(entry.branch);
       if (pr === null || typeof pr !== 'object') { keep(entry.branch, 'view_failed'); break; }
-      if (pr.state === 'OPEN' && paths === undefined) paths = changedPaths(root, found, entry.commit, prefix, env);
+      if (pr.state === 'OPEN' && paths === undefined) paths = changedPaths(root, baseRef, entry.commit, prefix, env);
       const { action, reason } = landingVerdict(pr, entry, { ...options, paths });
       if (action === 'wait') {
         if (now() - started < maxWaitMs) { await sleep(pollMs); continue; }

@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runLand } from '../src/commands/land.mjs';
 import { EXIT } from '../src/exit-codes.mjs';
+import { defaultBranch } from '../src/git.mjs';
 import { landQueue } from '../src/landing/land.mjs';
 import { enqueue, landedLogPath, queuePath, readLanded, readQueue } from '../src/landing/queue.mjs';
 import { createTranslator } from '../src/lang.mjs';
@@ -16,11 +17,16 @@ const BR = 'bot/x';
 const AT = '2026-12-02T00:00:00.000Z';
 
 // A commit on top of the vault's main, made on a side branch so the tree and HEAD stay as they were.
-function commitOnBranch(vault, { add = {}, remove = [] }, name = 'side') {
+function commitOnBranch(vault, { add = {}, remove = [], links = {} }, name = 'side') {
   git(vault, ['checkout', '-q', '-b', name]);
   for (const [path, content] of Object.entries(add)) {
     mkdirSync(join(vault, path, '..'), { recursive: true });
     writeFileSync(join(vault, path), content);
+    git(vault, ['add', path]);
+  }
+  for (const [path, target] of Object.entries(links)) {
+    mkdirSync(join(vault, path, '..'), { recursive: true });
+    symlinkSync(target, join(vault, path));
     git(vault, ['add', path]);
   }
   for (const path of remove) git(vault, ['rm', '-q', path]);
@@ -32,7 +38,7 @@ function commitOnBranch(vault, { add = {}, remove = [] }, name = 'side') {
 }
 
 // published: files already on the remote's main; sub: the vault lives in a subfolder of the repository.
-function world({ autoMerge = true, ci = 'github-actions', add = { 'notes/a.md': '# A\n' }, remove = [], published = {}, sub = false } = {}) {
+function world({ autoMerge = true, ci = 'github-actions', add = { 'notes/a.md': '# A\n' }, remove = [], links = {}, published = {}, sub = false } = {}) {
   const w = makeProposeWorld();
   const pushFrom = (files, move) => {
     git(w.elsewhere, ['pull', '-q', 'origin', 'main']);
@@ -52,7 +58,7 @@ function world({ autoMerge = true, ci = 'github-actions', add = { 'notes/a.md': 
     pushFrom(() => { for (const [p, c] of Object.entries(published)) { mkdirSync(join(w.elsewhere, p, '..'), { recursive: true }); writeFileSync(join(w.elsewhere, p), c); } }, 'publish');
   }
   git(w.vault, ['pull', '-q']);
-  const commit = commitOnBranch(w.vault, { add, remove });
+  const commit = commitOnBranch(w.vault, { add, remove, links });
   git(w.vault, ['config', 'remote.origin.url', 'https://github.com/ana/vault.git']);
   w.dir = sub ? join(w.vault, 'sub') : w.vault;
   const file = join(w.dir, 'brain-kit.config.json');
@@ -293,4 +299,52 @@ test('the deadline keeps what it did not reach, and no merge starts with too lit
   assert.equal(out.code, EXIT.DEGRADED);
   assert.match(out.stderr, /deadline/);
   assert.equal(calls(late, 'merge').length, 0);
+});
+
+test('a symlink named like a note does not merge', async () => {
+  const w = world({ add: {}, links: { 'notes/x.md': '../index.md' } });
+  const run = await land(w, ok(w, (c) => [green(c)]));
+  assert.equal(run.code, EXIT.DEGRADED);
+  assert.match(run.stderr, /not_regular_file/);
+  assert.equal(calls(w, 'merge').length, 0);
+});
+
+test('a git replace ref cannot change the paths the gate reads', async () => {
+  const w = world({ add: { 'scripts/x.md': '# x\n' } });
+  const innocent = commitOnBranch(w.vault, { add: { 'notes/a.md': '# A\n' } }, 'innocent');
+  git(w.vault, ['replace', w.commit, innocent]);
+  const run = await land(w, ok(w, (c) => [green(c)]));
+  assert.equal(run.code, EXIT.DEGRADED);
+  assert.match(run.stderr, /path_outside/);
+  assert.equal(calls(w, 'merge').length, 0);
+});
+
+test('diff.relative in a subfolder vault does not hide paths outside it', async () => {
+  const w = world({ sub: true, add: { 'sub/notes/a.md': '# A\n', 'other/b.md': '# B\n' } });
+  git(w.vault, ['config', 'diff.relative', 'true']);
+  const run = await land(w, ok(w, (c) => [green(c)]));
+  assert.equal(run.code, EXIT.DEGRADED);
+  assert.match(run.stderr, /path_outside/);
+  assert.equal(calls(w, 'merge').length, 0);
+});
+
+test('with no default branch at all, every entry is kept as no_default_branch and gh is not called', async () => {
+  const w = world();
+  git(w.vault, ['for-each-ref', '--format=%(refname)', 'refs/remotes']).split('\n').filter(Boolean).forEach((r) => git(w.vault, ['update-ref', '-d', r]));
+  git(w.vault, ['branch', '-m', 'main', 'trunk']);
+  writeFileSync(join(w.dir, 'brain-kit.config.json'), `${JSON.stringify((() => { const c = { ...w.config, git: { ...w.config.git } }; delete c.git.default_branch; return c; })(), null, 2)}\n`);
+  assert.equal(defaultBranch(w.dir, { env: w.env }), null, 'the world has no default branch');
+  const run = await land(w, ok(w, (c) => [green(c)]));
+  assert.equal(run.code, EXIT.DEGRADED, run.stderr);
+  assert.match(run.stderr, /no_default_branch/);
+  assert.equal(w.ghCalls().length, 0);
+});
+
+test('a local branch is never the diff base: without the remote tracking ref the entry is kept as no_default_branch', async () => {
+  const w = world();
+  git(w.vault, ['update-ref', '-d', 'refs/remotes/origin/main']);
+  const run = await land(w, ok(w, (c) => [green(c)]));
+  assert.equal(run.code, EXIT.DEGRADED, run.stderr);
+  assert.match(run.stderr, /no_default_branch/);
+  assert.equal(calls(w, 'merge').length, 0);
 });

@@ -6,7 +6,7 @@ import { posix } from 'node:path';
 
 const SUCCESS = new Set(['SUCCESS']);
 const NEUTRAL = new Set(['NEUTRAL', 'SKIPPED']);
-const INSTRUCTION_FILES = new Set(['CLAUDE.md', 'AGENTS.md', 'GEMINI.md']);
+const INSTRUCTION_FILES = new Set(['claude.md', 'claude.local.md', 'agents.md', 'gemini.md']);
 
 // GitHub reports paths with `/`, case-sensitive; compared exactly, never normalized.
 // A folder entry ends in `/`, a file entry is the exact path.
@@ -35,7 +35,7 @@ export function checksState(rollup) {
 const verdict = (action, reason) => ({ action, reason });
 
 // `paths`: vault-relative paths the queued commit changes (null inside the list
-// for one outside the vault); null for the whole list when the commit is missing locally.
+// for one outside the vault, { irregular } for a symlink or gitlink); null for the whole list when the commit is missing locally.
 export function landingVerdict(pr, entry, { autoMergePaths, ci, defaultBranch, paths }) {
   if (pr === null || typeof pr !== 'object') return verdict('keep', 'unknown_state');
   if (pr.state === 'MERGED') return verdict('drop', 'merged');
@@ -45,7 +45,8 @@ export function landingVerdict(pr, entry, { autoMergePaths, ci, defaultBranch, p
   if (pr.headRefOid !== entry.commit) return verdict('keep', 'moved_head');
   if (paths === null) return verdict('keep', 'commit_missing');
   if (paths.length === 0) return verdict('keep', 'no_files');
-  if (paths.some((p) => p !== null && INSTRUCTION_FILES.has(posix.basename(p)))) return verdict('keep', 'instruction_file');
+  if (paths.some((p) => p !== null && typeof p === 'object')) return verdict('keep', 'not_regular_file');
+  if (paths.some((p) => p !== null && INSTRUCTION_FILES.has(posix.basename(p).toLowerCase()))) return verdict('keep', 'instruction_file');
   if (paths.some((p) => p === null || !p.endsWith('.md'))) return verdict('keep', paths.some((p) => p === null) ? 'path_outside' : 'not_markdown');
   if (paths.some((p) => !pathAllowed(p, autoMergePaths))) return verdict('keep', 'path_outside');
   if (pr.mergeable === 'CONFLICTING') return verdict('keep', 'conflicting');
