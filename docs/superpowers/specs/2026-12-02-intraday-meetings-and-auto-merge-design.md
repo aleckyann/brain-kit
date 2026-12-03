@@ -212,14 +212,16 @@ left for a later run, for any reason: the `max_meetings` cap, no summary yet,
 a truncated listing; recorded, does not move `lastGoodAt`, no notification of
 its own) lands the queue (part C), writes
 `last-run-intraday.json` in the vault's state dir (`{ at, outcome, landed,
-queued, reason }`, a name added to `STATE_FILES`), removes the lease, and
-notifies once per condition (`connector_missing`, a pull request that cannot
+queued, reason }`, a name added to `STATE_FILES`), having removed the lease
+first (M5), and notifies once per condition (`connector_missing`, a pull request that cannot
 land, by part C's shared rule). It never touches `last-run.json`, the
 watermark or `incidents.jsonl`. Whatever the outcome, a routine whose last
 good run (`captured` or `nothing_new`; with none, its first record) is more
 than six hours old when another outcome is recorded is notified once per
 `lastGoodAt` value (ruling R39), and the briefing's `landed` block says so
-once it is more than a day old (part D).
+once it is more than a day old (part D). A lock it cannot take, held or
+unusable, still writes the record (reason `lock_held` or `lock_unusable`) and
+removes the lease (rulings R25 and M10).
 
 The daily round's meeting-notes block learns the marker rule too
 (`sources.meeting_notes.marker`, rendered into the block and so into any curate
@@ -288,7 +290,9 @@ does not lets the routine write nothing, or write and block every run.
   - open, base is the default branch, `headRefOid` is the queued commit, every
     file inside `auto_merge_paths` and ending in `.md`,
     `mergeable` is `MERGEABLE`, every check `COMPLETED` and `SUCCESS` (or
-    `git.ci: none`): `gh pr merge <branch> --merge`, append `{ at, number,
+    `git.ci: none`): `gh pr merge <branch> --merge`, with a body saying the kit
+    landed it once its landing checks passed and nobody reviewed it first (M6),
+    append `{ at, number,
     title, url, branch, commit }` to `<commonDir>/brain-kit-landed.jsonl`, drop
     the entry;
   - checks pending: poll up to 90 seconds in total (inside a Bash call's

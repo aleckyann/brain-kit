@@ -10,6 +10,8 @@ import { appendLanded, dropFromQueue, readLanded, readQueue } from './queue.mjs'
 import { landingVerdict } from './verdict.mjs';
 
 const VIEW_FIELDS = 'state,mergeable,statusCheckRollup,baseRefName,headRefOid,number,title,url';
+// M6: the merge commit's body, so GitHub's history tells the kit's merges from the owner's.
+export const MERGE_BODY = 'Landed by brain-kit once its landing checks passed; nobody reviewed it before the merge.';
 // A merge starts only with this much of the deadline left, so it can finish.
 const MIN_MERGE_MS = 15000;
 
@@ -109,7 +111,7 @@ export async function landQueue(root, {
         keep(entry.branch, reason);
       } else if (deadline - now() < MIN_MERGE_MS) {
         keep(entry.branch, 'deadline');
-      } else if (gh(['pr', 'merge', String(pr.number), '--merge', '--match-head-commit', entry.commit]).status !== 0) {
+      } else if (gh(['pr', 'merge', String(pr.number), '--merge', '--match-head-commit', entry.commit, '--body', MERGE_BODY]).status !== 0) {
         // A head that moved meanwhile lands here too: the next round sees it and keeps it with moved_head.
         keep(entry.branch, 'merge_failed');
       } else {

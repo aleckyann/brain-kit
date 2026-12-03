@@ -1,13 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runLand } from '../src/commands/land.mjs';
 import { EXIT } from '../src/exit-codes.mjs';
 import { createTranslator } from '../src/lang.mjs';
-import { acquireLock } from '../src/guards/lock.mjs';
+import { acquireLock, currentIdentity } from '../src/guards/lock.mjs';
+import { GUARD_FILES } from '../src/guards/location.mjs';
 import { enqueue } from '../src/landing/queue.mjs';
-import { readLease, writeLease } from '../src/intraday/lease.mjs';
+import { leasePath, readLease, writeLease } from '../src/intraday/lease.mjs';
 import { readIntradayRun } from '../src/intraday/run-record.mjs';
 import { intradayWindow } from '../src/intraday/prompt.mjs';
 import { localDay } from '../src/guards/watermark.mjs';
@@ -243,4 +245,35 @@ test('R39: within six hours of the last good run nothing is said; with no good r
   await land(never, ['--intraday', '--outcome', 'failed']);
   assert.deepEqual(never.notified(), [t('intraday.notify_silent', { since: shownInstant(first), outcome: 'failed' })]);
   assert.equal(readIntradayRun(never.env.BRAIN_KIT_STATE_DIR).firstAt, first, 'the first record\'s time is carried');
+});
+
+// M5: the lease goes before the record and its notices, so a notify program that hangs never keeps the daily round waiting.
+test('M5: land --intraday removes the lease before it records and notifies', async () => {
+  const w = setup();
+  const seen = join(w.base, 'lease-at-notify.txt');
+  const script = join(w.base, 'notify-lease.sh');
+  writeFileSync(script, `#!/bin/sh\nif [ -e '${leasePath(w.vault, w.env)}' ]; then echo lease >> '${seen}'; else echo none >> '${seen}'; fi\n`);
+  chmodSync(script, 0o755);
+  const machine = JSON.parse(readFileSync(stateFile(w, 'machine.json'), 'utf8'));
+  writeFileSync(stateFile(w, 'machine.json'), JSON.stringify({ ...machine, notify_command: [script] }));
+  assert.equal(writeLease(w.vault, { env: w.env }).ok, true);
+  await land(w, ['--intraday', '--outcome', 'connector_missing']);
+  assert.equal(readFileSync(seen, 'utf8'), 'none\n', 'the notice ran with the lease already gone');
+});
+
+// M10: a lock that cannot be used closes the run as a held one does (R25), with its own reason.
+test('M10: with a lock that cannot be used, --intraday still records the run as lock_unusable and removes the lease', async () => {
+  const w = setup();
+  assert.equal(writeLease(w.vault, { env: w.env }).ok, true);
+  // A lock left by a dead holder, and the marker of a reclaim that died: no run can take the lock until a person removes it.
+  const me = currentIdentity();
+  const dead = () => ({ pid: spawnSync(process.execPath, ['-e', '']).pid, host: me.host, command: 'curate', startedAt: '2026-12-02T09:00:00.000Z', machineId: me.machineId, bootId: me.bootId, pidNamespace: me.pidNamespace });
+  writeFileSync(join(w.vault, '.git', GUARD_FILES.LOCK), `${JSON.stringify(dead())}\n`);
+  writeFileSync(join(w.vault, '.git', GUARD_FILES.LOCK_RECLAIM), `${JSON.stringify(dead())}\n`);
+  const run = await land(w, ['--intraday', '--outcome', 'captured']);
+  assert.equal(run.code, EXIT.FAILURE, run.stderr);
+  const record = readIntradayRun(w.env.BRAIN_KIT_STATE_DIR);
+  assert.equal(record.outcome, 'captured');
+  assert.equal(record.reason, 'lock_unusable');
+  assert.equal(readLease(w.vault, { env: w.env }).state, 'absent');
 });

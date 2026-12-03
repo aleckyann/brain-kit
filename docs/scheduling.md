@@ -797,6 +797,9 @@ only when all of this holds, and anything else stays queued with its reason:
   checks are not asked about. A check still running is waited for up to 90 seconds in all,
   then left for the next run.
 
+The merge commit's body says the kit landed it once its landing checks passed and that
+nobody reviewed it first, so GitHub's history tells the kit's merges from yours.
+
 The rules are read from the configuration at the default branch's tip, fetched at that
 moment, never from your checkout: turning `git.auto_merge` off in a merged pull request
 stops landing at the next run on every machine. Each merge is appended to
@@ -870,8 +873,10 @@ never before `start_day`), writes a capture for each one not yet in the log, mar
 event's `evento:<id>` (a meeting whose `evento:<id>` the daily round already wrote, from its
 meeting note, gets only what that capture lacks), and proposes once. It always ends with
 `brain-kit land --vault "<vault>" --intraday --outcome <o>`, which lands the queue, removes
-the lease and writes `last-run-intraday.json` in the state directory (never `last-run.json`,
-the watermark or `incidents.jsonl`). The outcomes:
+the lease and then writes `last-run-intraday.json` in the state directory (never `last-run.json`,
+the watermark or `incidents.jsonl`) and sends its notices. When it cannot take the kit lock,
+it still removes the lease and writes the record, with the reason `lock_held` (the holder
+lands the queue) or `lock_unusable`. The outcomes:
 
 | Outcome | Meaning |
 |---|---|

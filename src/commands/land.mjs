@@ -48,8 +48,9 @@ export async function runLand(argv, io, t, deps = {}) {
   } catch (error) {
     if (error instanceof GuardError) {
       io.stderr.write(`${t(error.messageKey, error.params)}\n`);
-      // R25: whoever holds the lock lands the queue; this session is done, so its record and lease close anyway.
-      if (intraday && error.exitCode === EXIT.TEMPFAIL) closeIntradayRun({ root, env, outcome, reason: 'lock_held', closing: { landed: [], kept: [] }, t, io });
+      // R25 and M10: this session is done whatever the lock says (held: its holder lands the queue;
+      // unusable: a person's to fix, and the next run stops on it), so its record and lease close anyway.
+      if (intraday) closeIntradayRun({ root, env, outcome, reason: error.exitCode === EXIT.TEMPFAIL ? 'lock_held' : 'lock_unusable', closing: { landed: [], kept: [] }, t, io });
       return error.exitCode;
     }
     throw error;
@@ -92,8 +93,9 @@ function sayFastForward(io, t, done) {
   else io.stdout.write(`${t('land.vault_left', { reason: done.reason ?? done.result })}\n`);
 }
 
-// Never throws: the run's own record and lease must not turn a landing into a failure.
+// Never throws: the run's own record and lease must not turn a landing into a failure. The lease
+// goes first (M5), so a notify program that hangs never keeps the daily round waiting on it.
 function closeIntradayRun({ root, env, outcome, reason = null, closing, t, io }) {
-  recordIntradayRunOf(root, { env, outcome, reason, landed: closing.landed.map((r) => r.number), kept: closing.kept, t, io });
   removeLease(root, { env });
+  recordIntradayRunOf(root, { env, outcome, reason, landed: closing.landed.map((r) => r.number), kept: closing.kept, t, io });
 }

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { runLand } from '../src/commands/land.mjs';
 import { EXIT } from '../src/exit-codes.mjs';
 import { defaultBranch } from '../src/git.mjs';
-import { landQueue } from '../src/landing/land.mjs';
+import { MERGE_BODY, landQueue } from '../src/landing/land.mjs';
 import { enqueue, landedLogPath, queuePath, readLanded, readQueue } from '../src/landing/queue.mjs';
 import { createTranslator } from '../src/lang.mjs';
 import { writeLand, green } from './helpers/fake-gh-land.mjs';
@@ -105,10 +105,13 @@ test('merges a green pull request, records it in the landed log and empties the 
   assert.deepEqual({ ...records[0], at: undefined }, { at: undefined, number: 7, title: 'Record', url: 'https://example.invalid/ana/vault/pull/7', branch: BR, commit: w.commit });
 });
 
-test('merges by pull request number with --match-head-commit and --repo', async () => {
+test('merges by pull request number with --match-head-commit, a body that says the kit merged it, and --repo', async () => {
   const w = world();
   await land(w, ok(w, (c) => [green(c), merged(c)]));
-  assert.deepEqual(calls(w, 'merge').map((c) => c.args), [['pr', 'merge', '7', '--merge', '--match-head-commit', w.commit, '--repo', 'github.com/ana/vault']]);
+  // M6: the merge commit's body tells the kit's merges from the owner's in GitHub's history.
+  assert.deepEqual(calls(w, 'merge').map((c) => c.args), [['pr', 'merge', '7', '--merge', '--match-head-commit', w.commit, '--body', MERGE_BODY, '--repo', 'github.com/ana/vault']]);
+  assert.match(MERGE_BODY, /brain-kit/);
+  assert.match(MERGE_BODY, /nobody reviewed it/);
 });
 
 test('every gh call carries --repo', async () => {
