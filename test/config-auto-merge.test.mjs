@@ -44,6 +44,24 @@ test('intraday enabled without start_day is refused', () => {
   assert.ok(validateConfig(config).some((e) => e.startsWith('$.intraday.start_day')));
 });
 
+// R27: without auto-merge every run would propose the same meetings again.
+test('intraday enabled without git.auto_merge true is refused', () => {
+  for (const autoMerge of [undefined, false]) {
+    const config = base();
+    if (autoMerge === undefined) delete config.git.auto_merge;
+    else config.git.auto_merge = autoMerge;
+    config.intraday = intraday();
+    assert.ok(validateConfig(config).some((e) => e.startsWith('$.intraday.enabled')), String(autoMerge));
+  }
+  const off = base();
+  off.intraday = intraday({ enabled: false });
+  assert.deepEqual(validateConfig(off), [], 'a routine turned off needs no auto-merge');
+  const on = base();
+  on.git.auto_merge = true;
+  on.intraday = intraday();
+  assert.deepEqual(validateConfig(on), []);
+});
+
 test('a schedule that is not five cron fields is refused', () => {
   const config = base();
   config.intraday = intraday({ schedule: '*/15 7-21 * *' });

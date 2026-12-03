@@ -481,9 +481,10 @@ export function intradayTemplate({ vaultRoot, config, lang, packsDir = join(KIT_
   return lacksSignatureLine(text, signatureFor(config, defaults, 'intraday')) ? `${SIGNATURE_LINE}\n\n${text}` : text;
 }
 
-// `template` with every INTRADAY_PLACEHOLDERS filled, for the session that works
-// in `worktree` over the window starting at `since`.
-export function renderIntradayPrompt(template, { vaultRoot, config, lang, worktree, since, now, t, packsDir = join(KIT_ROOT, 'lang') }) {
+// `template` with every INTRADAY_PLACEHOLDERS filled from `config`, for the
+// session that works in `worktree` over the window starting at `since`;
+// `vaultRoot` is only what `land --vault` names. The privacy policy is in `lang`.
+export function renderIntradayPrompt(template, { vaultRoot, config, lang, worktree, since, now, packsDir = join(KIT_ROOT, 'lang') }) {
   const defaults = defaultsFor(packsDir, lang);
   const setting = (key) => config?.intraday?.[key] ?? defaults.intraday[key];
   const clock = vaultClock(now, config?.vault?.timezone);
@@ -501,7 +502,7 @@ export function renderIntradayPrompt(template, { vaultRoot, config, lang, worktr
     scope: setting('scope'),
     read_transcript: setting('read_transcript'),
     max_meetings: setting('max_meetings'),
-    [PRIVACY_PLACEHOLDER]: privacyPolicyFor({ vaultRoot, config, t }),
+    [PRIVACY_PLACEHOLDER]: privacyPolicyFor({ vaultRoot, config, t: createTranslator(lang) }),
   });
 }
 
@@ -591,7 +592,7 @@ export async function runPrompt(argv, io, t, deps = {}) {
   if (parsed.mode === 'intraday') {
     const { root, config } = resolveVault(startDir);
     const vaultT = createTranslator(langFor(config, env), { warn: (message) => io.stderr.write(`${message}\n`) });
-    return runIntradayPrompt({ root, config, env, now, io, t: vaultT, deps: { packsDir, landing: deps.landing } });
+    return runIntradayPrompt({ root, config, env, now, io, t: vaultT, deps: { ...deps, packsDir } });
   }
 
   // mode === 'skill'. Unlike the usage errors above (a malformed

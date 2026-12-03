@@ -129,15 +129,16 @@ const TOTAL_MS = 100000;
 
 // One landing, for a caller that holds the lock (`land`, `prompt intraday`): the
 // rules from the default branch's tip, fetched now (ruling R20), then the queue.
-// `disabled` when those rules turn auto-merge off; `rulesProblem` names why there
-// are none, and then nothing merges and every queued entry is kept with that
-// reason. `deps` are the test seams runLand takes (landingConfig, landQueue, now,
-// sleep, pollMs, maxWaitMs, ghTimeoutMs, deadlineMs, fetchTimeoutMs).
+// `disabled` when those rules turn auto-merge off, with `config`, the
+// configuration at the tip that says so; `rulesProblem` names why there are no
+// rules, and then nothing merges and every queued entry is kept with that
+// reason. `deps` are the test seams runLand takes (landingConfig, landQueue,
+// now, sleep, pollMs, maxWaitMs, ghTimeoutMs, deadlineMs, fetchTimeoutMs).
 export async function runLanding(root, { env = process.env, deps = {} } = {}) {
   const clock = deps.now ?? Date.now;
   const started = clock();
   const rules = (deps.landingConfig ?? landingConfig)(root, { env, timeout: deps.fetchTimeoutMs ?? FETCH_TIMEOUT_MS });
-  if (rules.problem === null && rules.config.git?.auto_merge !== true) return { disabled: true, rulesProblem: null, landed: [], kept: [], dropped: [], problem: null };
+  if (rules.problem === null && rules.config.git?.auto_merge !== true) return { disabled: true, config: rules.config, rulesProblem: null, landed: [], kept: [], dropped: [], problem: null };
   if (rules.problem !== null) {
     const queue = readQueue(root, env);
     const unreadable = queue.state === 'invalid' || queue.state === 'unreadable';

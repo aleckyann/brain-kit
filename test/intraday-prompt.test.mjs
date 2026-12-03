@@ -18,7 +18,7 @@ import { acquireLock } from '../src/guards/lock.mjs';
 import { leasePath, readLease, removeLease, writeLease } from '../src/intraday/lease.mjs';
 import { readIntradayRun } from '../src/intraday/run-record.mjs';
 import { dropFromQueue, enqueue } from '../src/landing/queue.mjs';
-import { kitWorktreePath } from '../src/worktree.mjs';
+import { kitWorktreePath, prepareKitWorktree } from '../src/worktree.mjs';
 import { kitCommandIn } from '../src/curate/tools.mjs';
 import { STATE_FILES } from '../src/state.mjs';
 import { git } from './helpers/git-repo.mjs';
@@ -59,16 +59,20 @@ const NOW = new Date('2026-12-03T12:00:00.000Z');
 const BRANCH = 'bot/2026-12-03-11-45-00';
 const defaults = (lang) => JSON.parse(readFileSync(join(KIT_ROOT, 'lang', lang, 'config.defaults.json'), 'utf8'));
 
-// A vault cloned from a bare remote, its checkout's configuration in `lang`
-// with `intraday` set (null leaves the key out), and a notify command that
-// writes each notice down.
+// A vault cloned from a bare remote, its configuration in `lang` with
+// auto-merge on and `intraday` set (null leaves the key out), published at the
+// default branch's tip, where the routine reads its rules and its instructions
+// (R27, R29); and a notify command that writes each notice down.
 function world({ lang = 'en', intraday = { enabled: true, start_day: '2026-11-01' } } = {}) {
   const w = makeWorld({ prefix: 'brain-kit-intraday-prompt-' });
   const file = join(w.vault, 'brain-kit.config.json');
   const config = JSON.parse(readFileSync(file, 'utf8'));
   config.lang = lang;
+  config.git.auto_merge = true;
   if (intraday !== null) config.intraday = intraday;
   writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
+  git(w.vault, ['commit', '-q', '-am', 'the routine on']);
+  git(w.vault, ['push', '-q', 'origin', 'main']);
   const notes = join(w.base, 'notes.txt');
   const script = join(w.base, 'notify.sh');
   writeFileSync(script, `#!/bin/sh\necho "$1" >> '${notes}'\n`);
@@ -95,9 +99,9 @@ function collector() {
   };
 }
 
-async function runIntraday(w, { landing } = {}) {
+async function runIntraday(w, seams = {}) {
   const c = collector();
-  const code = await runPrompt(['intraday', '--vault', w.vault], c.io, createTranslator('en'), { env: w.env, cwd: w.base, now: NOW, ...(landing ? { landing } : {}) });
+  const code = await runPrompt(['intraday', '--vault', w.vault], c.io, createTranslator('en'), { env: w.env, cwd: w.base, now: NOW, ...seams });
   return { code, out: c.out, err: c.err };
 }
 
@@ -108,6 +112,17 @@ const lockIsFree = (w) => acquireLock(w.vault, { command: 'test', env: w.env }).
 
 function queued(w) {
   assert.equal(enqueue(w.vault, { branch: BRANCH, commit: 'a'.repeat(40), at: NOW.toISOString(), opened: true }, { env: w.env }).ok, true);
+}
+
+// Another clone publishes `edit` of the configuration at the tip; the vault's checkout stays behind.
+function publishConfig(w, edit) {
+  git(w.elsewhere, ['pull', '-q', 'origin', 'main']);
+  const file = join(w.elsewhere, 'brain-kit.config.json');
+  const config = JSON.parse(readFileSync(file, 'utf8'));
+  edit(config);
+  writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
+  git(w.elsewhere, ['commit', '-q', '-am', 'the tip moves on']);
+  git(w.elsewhere, ['push', '-q', 'origin', 'main']);
 }
 
 const RULES_ON = () => ({ config: { git: { auto_merge: true } }, problem: null });
@@ -178,7 +193,7 @@ test('prompt intraday stops with landing_pending when the queue still holds a pu
   lockIsFree(w);
 });
 
-test('a queue the landing empties lets the run go on, and so does one auto-merge leaves alone', async () => {
+test('a queue the landing empties lets the run go on', async () => {
   const w = world();
   queued(w);
   const landed = {
@@ -191,11 +206,55 @@ test('a queue the landing empties lets the run go on, and so does one auto-merge
   const run = await runIntraday(w, { landing: landed });
   assert.equal(run.code, EXIT.OK, run.out + run.err);
   assert.ok(run.out.includes(worktreeOf(w)), run.out);
-  // Auto-merge off at the tip: what is queued is no concern of the routine's.
+});
+
+// R27: without auto-merge every run would propose the same meetings again.
+test('prompt intraday stops with auto_merge_off unless the rules at the tip turn auto-merge on, recorded and notified once', async () => {
+  const w = world();
+  const off = { landingConfig: () => ({ config: { git: { auto_merge: false }, intraday: { enabled: true } }, problem: null }) };
+  for (let i = 0; i < 2; i += 1) assert.equal((await runIntraday(w, { landing: off })).out, stopLine('auto_merge_off'));
+  const record = readIntradayRun(w.state);
+  assert.equal(record.outcome, 'stopped');
+  assert.equal(record.reason, 'auto_merge_off');
+  assert.equal(w.notified().length, 1);
+  assert.equal(readLease(w.vault, { env: w.env, now: NOW }).state, 'absent');
+  assert.equal(existsSync(worktreeOf(w)), false);
+  lockIsFree(w);
+  // The tip turned the routine off along with auto-merge: as a routine turned off, silent.
+  const both = world();
+  const bothOff = { landingConfig: () => ({ config: { git: { auto_merge: false }, intraday: { enabled: false } }, problem: null }) };
+  assert.equal((await runIntraday(both, { landing: bothOff })).out, stopLine('disabled'));
+  assert.equal(readIntradayRun(both.state), null);
+  assert.equal(readLease(both.vault, { env: both.env, now: NOW }).state, 'absent');
+});
+
+// R28: the routine's Bash call is two minutes; the command prints within 110 s.
+test('prompt intraday passes its budgets: 15 s per rules fetch, the landing until 50 s after the start, 15 s per worktree fetch', async () => {
+  const w = world();
+  let fetchTimeout;
+  let deadline;
+  let worktreeTimeout;
+  const seams = (spentBeforeLanding) => {
+    let calls = 0;
+    return {
+      landing: {
+        // The first reading is the command's start; every later one is spentBeforeLanding later.
+        now: () => (calls++ === 0 ? 1000 : 1000 + spentBeforeLanding),
+        landingConfig: (root, options) => { fetchTimeout = options.timeout; return RULES_ON(); },
+        landQueue: async (root, options) => { deadline = options.deadlineMs; return { landed: [], kept: [], dropped: [], problem: null }; },
+      },
+      prepareKitWorktree: (root, name, options) => { worktreeTimeout = options.timeout; return prepareKitWorktree(root, name, options); },
+    };
+  };
+  const run = await runIntraday(w, seams(30000));
+  assert.equal(run.code, EXIT.OK, run.out + run.err);
+  assert.ok(run.out.includes(worktreeOf(w)), run.out);
+  assert.equal(fetchTimeout, 15000);
+  assert.equal(deadline, 20000, 'the landing ends 50 s after the command started');
+  assert.equal(worktreeTimeout, 15000);
   removeLease(w.vault, { env: w.env });
-  queued(w);
-  const off = await runIntraday(w, { landing: { landingConfig: () => ({ config: { git: { auto_merge: false } }, problem: null }) } });
-  assert.ok(off.out.includes(worktreeOf(w)), off.out);
+  await runIntraday(w, seams(60000));
+  assert.equal(deadline, 0, 'never below zero');
 });
 
 test('prompt intraday prints only the stop line and writes nothing, disabled, when intraday is off', async () => {
@@ -236,12 +295,12 @@ test('a remote that cannot be fetched stops with worktree_failed, recorded, and 
 test('prompt intraday writes the lease, prepares the worktree and prints the prompt with the worktree path and window', async () => {
   const w = world();
   // The remote moved on: the worktree is at the fetched tip, not the checkout's.
+  git(w.elsewhere, ['pull', '-q', 'origin', 'main']);
   w.publish(1);
   // The last good run, on 30/11, is where the window starts (start_day is 01/11).
   const good = '2026-11-30T10:00:00.000Z';
   writeFileSync(join(w.state, STATE_FILES.LAST_RUN_INTRADAY), JSON.stringify({ at: good, outcome: 'nothing_new', reason: null, landed: [], queued: [], needsPerson: [], lastGoodAt: good }));
-  // Nothing queued: no landing rules are fetched at all.
-  const run = await runIntraday(w, { landing: { landingConfig: () => { throw new Error('an empty queue reads no landing rules'); } } });
+  const run = await runIntraday(w);
   assert.equal(run.code, EXIT.OK, run.out + run.err);
   const worktree = worktreeOf(w);
   assert.equal(run.out.split('\n')[0], defaults('en').intraday.signature);
@@ -254,6 +313,32 @@ test('prompt intraday writes the lease, prepares the worktree and prints the pro
   assert.equal(readLease(w.vault, { env: w.env, now: NOW }).state, 'fresh');
   assert.equal(readIntradayRun(w.state).at, good, 'the run record is land\'s to write');
   lockIsFree(w);
+});
+
+// R29: the session works at the tip, so its instructions come from there too.
+test('the prompt is rendered from the tip\'s configuration, not the checkout\'s stale one', async () => {
+  const w = world({ intraday: { enabled: true, start_day: '2026-11-01', max_meetings: 6 } });
+  publishConfig(w, (config) => { config.intraday.max_meetings = 3; });
+  assert.equal(JSON.parse(readFileSync(join(w.vault, 'brain-kit.config.json'), 'utf8')).intraday.max_meetings, 6, 'the checkout is behind');
+  const run = await runIntraday(w);
+  assert.equal(run.code, EXIT.OK, run.out + run.err);
+  assert.match(run.out, /at most 3 of them/);
+  assert.doesNotMatch(run.out, /at most 6/);
+  assert.ok(run.out.includes(`land --vault "${w.vault}" --intraday`), 'land still names the vault itself');
+});
+
+test('the tip turning the routine off, or auto-merge off with it on, stops the run before any instruction', async () => {
+  const off = world();
+  publishConfig(off, (config) => { config.intraday.enabled = false; });
+  assert.equal((await runIntraday(off)).out, stopLine('disabled'));
+  assert.equal(readIntradayRun(off.state), null);
+  assert.equal(readLease(off.vault, { env: off.env, now: NOW }).state, 'absent');
+  // On with auto-merge off is a configuration the kit refuses (R27).
+  const broken = world();
+  publishConfig(broken, (config) => { config.git.auto_merge = false; });
+  assert.equal((await runIntraday(broken)).out, stopLine('config_invalid'));
+  assert.equal(readIntradayRun(broken.state).reason, 'config_invalid');
+  assert.equal(readLease(broken.vault, { env: broken.env, now: NOW }).state, 'absent');
 });
 
 test('the rendered prompt never names a CLI tool prefix', async () => {

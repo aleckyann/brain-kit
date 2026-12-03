@@ -64,6 +64,10 @@ export function validateConfig(config) {
   if (intraday?.enabled === true && typeof intraday.start_day !== 'string') {
     errors.push('$.intraday.start_day: required (YYYY-MM-DD) when intraday.enabled is true');
   }
+  // R27: the routine never runs without auto-merge, or every run would propose the same meetings again.
+  if (intraday?.enabled === true && config?.git?.auto_merge !== true) {
+    errors.push('$.intraday.enabled: true only with git.auto_merge true (the meeting routine needs auto-merge)');
+  }
   return errors;
 }
 

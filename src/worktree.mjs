@@ -19,7 +19,8 @@ export function kitWorktreePath(vaultRoot, name, env = process.env) {
 const failure = (reason, detail) => ({ ok: false, reason, detail });
 const gitFailure = (result) => failure('git_failed', result.stderr.trim() || `git exited with status ${result.status}`);
 
-export function prepareKitWorktree(vaultRoot, name, { env = process.env } = {}) {
+// `timeout` bounds each network call of the fetch (ms); without it, fetch's own default.
+export function prepareKitWorktree(vaultRoot, name, { env = process.env, timeout } = {}) {
   const path = kitWorktreePath(vaultRoot, name, env);
   const found = defaultBranch(vaultRoot, { env });
   if (found === null || found.bare === null) return failure('no_default_branch', 'no default branch found');
@@ -28,7 +29,7 @@ export function prepareKitWorktree(vaultRoot, name, { env = process.env } = {}) 
 
   if (runGit(vaultRoot, ['remote', 'get-url', upstream.remote], { env }).status !== 0) return failure('no_default_branch', `no remote named ${upstream.remote}`);
 
-  const fetched = fetch(vaultRoot, upstream.remote, { branch: upstream.branch, env });
+  const fetched = fetch(vaultRoot, upstream.remote, { branch: upstream.branch, env, timeout });
   if (fetched.status !== 'fetched') {
     const detail = fetched.detail ?? `fetch ${fetched.status}`;
     return failure(fetched.status === 'failed' && OFFLINE_PATTERNS.some((re) => re.test(detail)) ? 'offline' : 'fetch_failed', detail);

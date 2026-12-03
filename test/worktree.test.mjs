@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { clearFolder, kitWorktreePath, prepareKitWorktree } from '../src/worktree.mjs';
@@ -55,6 +55,20 @@ test('a worktree folder deleted by hand is recreated', () => {
   assert.equal(second.ok, true, JSON.stringify(second));
   assert.equal(second.created, true);
   assert.equal(git(second.path, ['rev-parse', 'HEAD']).trim(), second.tip);
+});
+
+// R28: the meeting routine's preparation fits its Bash call.
+test('a fetch timeout bounds each network call of the preparation', () => {
+  const w = world();
+  // An ssh that never answers: without the timeout, ls-remote waits ten seconds for it.
+  const ssh = join(w.base, 'silent-ssh');
+  writeFileSync(ssh, '#!/bin/sh\nexec sleep 10 2>/dev/null\n');
+  chmodSync(ssh, 0o755);
+  git(w.vault, ['remote', 'set-url', 'origin', 'ssh://example.invalid/remote.git']);
+  const started = Date.now();
+  const result = prepareKitWorktree(w.vault, 'intraday', { env: { ...w.env, GIT_SSH: ssh, GIT_SSH_VARIANT: 'simple' }, timeout: 500 });
+  assert.equal(result.ok, false, JSON.stringify(result));
+  assert.ok(Date.now() - started < 5000, `the preparation took ${Date.now() - started} ms`);
 });
 
 test('an unreachable remote gives offline and changes nothing', () => {
