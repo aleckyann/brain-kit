@@ -10,8 +10,8 @@ it is off until the vault's configuration turns it on, and a vault that does not
 as before.
 
 Auto-merge. With `git.auto_merge: true` and `git.auto_merge_paths` (folders and `.md` files;
-refused in configuration when it names `scripts/` or an `AGENTS.md`, `CLAUDE.md` or
-`GEMINI.md`), `propose` queues each branch it publishes in the git common directory, and the
+refused in configuration when it names `scripts/`, a root `AGENTS.md`, `CLAUDE.md` or
+`GEMINI.md`, or a path the kit protects such as `.github/` or `.brain-kit/`), `propose` queues each branch it publishes in the git common directory, and the
 new `brain-kit land` merges it on the server through `gh`, with a merge commit, only when the
 pull request is open on the default branch with the head `propose` queued, every file is a
 regular `.md` file inside the list, it is mergeable and every check passed (or

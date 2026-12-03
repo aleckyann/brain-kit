@@ -208,9 +208,11 @@ queued, reason }`, a name added to `STATE_FILES`), removes the lease, and
 notifies once per condition (`connector_missing`, a pull request that cannot
 land). It never touches `last-run.json`, the watermark or `incidents.jsonl`.
 
-The daily round's meeting-notes block learns the marker rule too: a Gemini note
-for an event whose `evento:<id>` is already in the log adds only what the
-capture lacks, never a second capture.
+The daily round's meeting-notes block learns the marker rule too
+(`sources.meeting_notes.marker`, rendered into the block and so into any curate
+prompt or overlay through `{{parameters}}`): before distilling a Gemini note,
+the round searches the log's raw text for `evento:<id>`, and when it is there
+records only what the existing capture lacks, never a second capture.
 
 ### B. Where routines write: kit worktrees
 
@@ -253,11 +255,11 @@ that is not a folder or a `.md` file).
   not; adding to an open pull request replaces that branch's commit.
 - **`brain-kit land [--vault <v>]`** takes the lock (or joins a round's) and,
   for each entry, reads `gh pr view <branch> --json
-  state,mergeable,statusCheckRollup,baseRefName,headRefOid,files,number,title,url`,
+  state,mergeable,statusCheckRollup,baseRefName,headRefOid,number,title,url`,
   deciding on `state` first:
   - merged or closed: drop the entry;
-  - open, base is the default branch, `headRefOid` is the queued commit, fewer
-    than 100 files, every file inside `auto_merge_paths` and ending in `.md`,
+  - open, base is the default branch, `headRefOid` is the queued commit, every
+    file inside `auto_merge_paths` and ending in `.md`,
     `mergeable` is `MERGEABLE`, every check `COMPLETED` and `SUCCESS` (or
     `git.ci: none`): `gh pr merge <branch> --merge`, append `{ at, number,
     title, url, branch, commit }` to `<commonDir>/brain-kit-landed.jsonl`, drop
@@ -302,8 +304,8 @@ through `landed`. Update both packs' curate prompt approval lines,
   `nucleo/ritmo-semanal.md` (the rest of `nucleo/` holds the agents' rules and
   waits for a person); `curate.worktree: true`; `intraday` on, `start_day` the
   day it is turned on; `landed` added to the vault's own `briefing.blocks`.
-- Overlay `.brain-kit/prompts/curate.md`: approval lines and the marker rule in
-  the meeting-notes section.
+- Overlay `.brain-kit/prompts/curate.md`: approval lines (the marker rule comes
+  from the kit's meeting-notes block).
 - `AGENTS.md`: the kit merges the records it queued once CI passes; the agent
   still never pushes to `main`; code, scripts and instruction files still wait
   for Aleck; branch-presas PRs still need a person.

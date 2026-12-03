@@ -766,7 +766,9 @@ one run.
 `git.auto_merge: true` (absent or `false` means off) and `git.auto_merge_paths`, a list of
 folders (`memory/`) and `.md` files (`index.md`) a pull request may touch and still land.
 The configuration is refused when the list names `scripts/`, a root-level `AGENTS.md`,
-`CLAUDE.md` or `GEMINI.md`, or anything that is neither a folder nor a `.md` file.
+`CLAUDE.md` or `GEMINI.md`, one of the kit's protected paths (`.githooks`, `.git`, `.github`,
+`.claude`, `.brain-kit`, `brain-kit.config.json`, `.gitignore`, `.gitattributes`,
+`.gitmodules`, `.mcp.json`), or anything that is neither a folder nor a `.md` file.
 
 With it on, every `propose` that publishes a branch (in a round or by hand) adds the branch
 and its commit to a queue in the git common directory (`brain-kit-to-land.json`), shared by
@@ -777,9 +779,10 @@ only when all of this holds, and anything else stays queued with its reason:
 
 - it is open, its base is the default branch, and its head is the commit `propose` queued;
 - every file it changes is inside `git.auto_merge_paths`, is a regular `.md` file and is not
-  an instruction file (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, at any depth), with fewer than
-  100 files in all;
-- it is `MERGEABLE` and every check is `COMPLETED` and `SUCCESS`; with `git.ci: "none"` the
+  an instruction file (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, at any depth);
+- it is `MERGEABLE` and its checks are all finished with none failed, at least one of them
+  `SUCCESS` (`NEUTRAL` and `SKIPPED` ones are accepted beside it; a rollup of only skipped
+  checks waits as `checks_missing`); with `git.ci: "none"` the
   checks are not asked about. A check still running is waited for up to 90 seconds in all,
   then left for the next run.
 
@@ -859,9 +862,12 @@ the watermark or `incidents.jsonl`). The outcomes:
 | `connector_missing` | the session had no Claude Meetings tools; notified once per condition |
 | `failed` | the session could not finish; keeps `lastGoodAt` |
 
-Transient stops (a kit run holds the lock, a fresh lease, no network) are silent; the
-others (`config_invalid`, `auto_merge_off`, `landing_pending`, `worktree_failed`) are
-recorded as `stopped` and notified once per condition. The routine costs one session per
+A stop prints one line and ends the session. `disabled`, `lock_held` (a kit run holds the
+lock) and `lease_fresh` (another session is at work) record nothing and notify nothing; the
+next run tries again. `offline` (the rules could not be fetched) is recorded and never
+notified. The others (`config_invalid`, `lock_unusable`, `auto_merge_off`, `landing_pending`,
+`worktree_failed`, `internal_error`) need a person: they are recorded as `stopped` and
+notified once per condition. The routine costs one session per
 run, about 60 a day at the default schedule, on the same weekly usage limit as the round
 ([When the usage limit is spent](#when-the-usage-limit-is-spent)); a run with nothing new
 ends after one listing and one search.

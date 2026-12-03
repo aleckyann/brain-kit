@@ -39,7 +39,7 @@ requests no GitHub, até pelo celular. Contar uma novidade ao vault, por enquant
 
 - **Memória que não some.** O que você contou ao Claude sobre a reunião da semana passada está numa nota, e não na boa vontade da IA.
 - **Atualização que chega sozinha.** Ligado o curador, todo dia ele lê as suas conversas da véspera com o Claude Code e, se você conectar, a agenda e as notas de reunião, e abre o pull request por você.
-- **Nada muda sem você.** Toda mudança é um pull request que você aprova no GitHub, até pelo celular, na fila do pão. Se você mesmo ligar o auto-merge (veja abaixo), o kit passa a aprovar sozinho só os registros que você listar, com os checks verdes, e o briefing mostra o que entrou.
+- **Nada muda sem você.** Toda mudança é um pull request que você aprova no GitHub, até pelo celular, na fila do pão. Se você mesmo ligar o auto-merge (veja abaixo), o kit passa a fazer o merge sozinho só dos registros que você listar, com os checks verdes, e o briefing mostra o que entrou.
 - **Um briefing de manhã.** O que vence hoje, o que atrasou e o que espera a sua aprovação, num resumo só.
 - **Seus dados são seus.** Arquivos de texto numa pasta sua e numa cópia privada no GitHub, que abrem em qualquer editor. O kit em si não tem servidor nem cadastro: se você sair, as notas ficam.
 - **O kit é grátis.** O código é aberto, e o trabalho de IA sai de um plano pago do Claude (veja [Quanto custa](#quanto-custa)).
