@@ -249,7 +249,9 @@
     "pr_body": ".brain-kit/pr-body.md",
     "ci": "github-actions",
     "ci_engine_ref": null,
-    "forbid_agent_push_to_default": true
+    "forbid_agent_push_to_default": true,
+    "auto_merge": false,
+    "auto_merge_paths": []
   },
   "hooks": {
     "stop": true,
@@ -257,6 +259,16 @@
     "session_start_fetch": false,
     "block_on_inherited_dirt": false,
     "timeout_seconds": 15
+  },
+  "intraday": {
+    "enabled": false,
+    "schedule": "*/15 7-21 * * *",
+    "prompt": ".brain-kit/prompts/intraday.md",
+    "signature": "Meeting routine of the second brain",
+    "start_day": null,
+    "scope": "all",
+    "read_transcript": "ambiguity",
+    "max_meetings": 6
   },
   "curate": {
     "enabled": true,
@@ -271,6 +283,7 @@
     "budget_usd": 5,
     "timeout_minutes": null,
     "network_min_wait_ms": 100,
+    "worktree": false,
     "caps": {
       "transcripts": 20,
       "search_docs_opened": 3,
