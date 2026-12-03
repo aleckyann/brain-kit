@@ -215,6 +215,7 @@ function allSites() {
     ...extractTranslatorCallSites(readSrc('src/briefing/blocks.mjs'), 'src/briefing/blocks.mjs'),
     ...extractTranslatorCallSites(readSrc('src/sources/calendar-google.mjs'), 'src/sources/calendar-google.mjs'),
     ...extractTranslatorCallSites(readSrc('src/intraday/run-record.mjs'), 'src/intraday/run-record.mjs'),
+    ...extractTranslatorCallSites(readSrc('src/intraday/prompt.mjs'), 'src/intraday/prompt.mjs'),
     // The privacy policy's sentences and its one line (02/10/2026).
     ...extractTranslatorCallSites(readSrc('src/privacy-policy.mjs'), 'src/privacy-policy.mjs'),
   ];

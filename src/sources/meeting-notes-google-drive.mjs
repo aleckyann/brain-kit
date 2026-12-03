@@ -216,6 +216,7 @@ function renderPromptBlock(t, plan, settings) {
     ...plan.folderQueries.map((query) => t('sources.meeting_notes.folder', { tool: plan.toolPrefix + SEARCH_SUFFIX, query })),
     t('sources.meeting_notes.read', { tool: plan.toolPrefix + READ_SUFFIX }),
     t('sources.meeting_notes.distill'),
+    t('sources.meeting_notes.marker'),
     t('sources.meeting_notes.no_access'),
     t('sources.meeting_notes.speakers'),
     t('sources.meeting_notes.never_download'),

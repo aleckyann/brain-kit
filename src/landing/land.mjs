@@ -4,6 +4,7 @@ import { run } from '../exec.mjs';
 import { ghEnvOf } from '../commands/propose.mjs';
 import { defaultBranch, defaultBranchUpstream, runGit } from '../git.mjs';
 import { githubRepoOf, remoteUrl } from '../commands/verify.mjs';
+import { landingConfig } from './config.mjs';
 import { appendLanded, dropFromQueue, readLanded, readQueue } from './queue.mjs';
 import { landingVerdict } from './verdict.mjs';
 
@@ -119,4 +120,32 @@ export async function landQueue(root, {
     }
   }
   return result;
+}
+
+// R22: a landing fits the two-minute Bash call a routine runs it in. The rules'
+// fetch asks the remote twice, 15 s each; the queue gets what is left of 100 s.
+const FETCH_TIMEOUT_MS = 15000;
+const TOTAL_MS = 100000;
+
+// One landing, for a caller that holds the lock (`land`, `prompt intraday`): the
+// rules from the default branch's tip, fetched now (ruling R20), then the queue.
+// `disabled` when those rules turn auto-merge off; `rulesProblem` names why there
+// are none, and then nothing merges and every queued entry is kept with that
+// reason. `deps` are the test seams runLand takes (landingConfig, landQueue, now,
+// sleep, pollMs, maxWaitMs, ghTimeoutMs, deadlineMs, fetchTimeoutMs).
+export async function runLanding(root, { env = process.env, deps = {} } = {}) {
+  const clock = deps.now ?? Date.now;
+  const started = clock();
+  const rules = (deps.landingConfig ?? landingConfig)(root, { env, timeout: deps.fetchTimeoutMs ?? FETCH_TIMEOUT_MS });
+  if (rules.problem === null && rules.config.git?.auto_merge !== true) return { disabled: true, rulesProblem: null, landed: [], kept: [], dropped: [], problem: null };
+  if (rules.problem !== null) {
+    const queue = readQueue(root, env);
+    const unreadable = queue.state === 'invalid' || queue.state === 'unreadable';
+    const kept = queue.entries.map((e) => ({ branch: e.branch, reason: rules.problem }));
+    return { disabled: false, rulesProblem: rules.problem, landed: [], kept, dropped: [], problem: unreadable ? 'queue_unreadable' : null };
+  }
+  const result = await (deps.landQueue ?? landQueue)(root, {
+    config: rules.config, env, now: deps.now, sleep: deps.sleep, pollMs: deps.pollMs, maxWaitMs: deps.maxWaitMs, ghTimeoutMs: deps.ghTimeoutMs, deadlineMs: Math.max(0, (deps.deadlineMs ?? TOTAL_MS) - (clock() - started)),
+  });
+  return { disabled: false, rulesProblem: null, ...result };
 }

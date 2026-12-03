@@ -79,7 +79,7 @@ const placeholdersIn = (text) => [...new Set([...text.matchAll(/\{\{(\w+)\}\}/g)
 // ------------------------------------------------------------ the packs
 
 test('the briefing is one of the kit\'s prompts, with its own seven contract rules', () => {
-  assert.deepEqual([...PROMPT_NAMES], ['curate', 'briefing']);
+  assert.deepEqual([...PROMPT_NAMES], ['curate', 'briefing', 'intraday']);
   assert.deepEqual([...BRIEFING_RULES], ['never-read', 'facts-from-kit', 'closed-uncertainty', 'never-empty-unopened', 'questions-by-command', 'propose-only', 'honour-limits']);
 });
 

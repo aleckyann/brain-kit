@@ -220,6 +220,7 @@ test('the prompt block, in the vault language, gives the exact query and every r
       t('sources.meeting_notes.attachments_any', { metadata: METADATA }),
       t('sources.meeting_notes.read', { tool: READ }),
       t('sources.meeting_notes.distill'),
+      t('sources.meeting_notes.marker'),
       t('sources.meeting_notes.no_access'),
       t('sources.meeting_notes.speakers'),
       t('sources.meeting_notes.never_download'),
@@ -232,6 +233,18 @@ test('the prompt block, in the vault language, gives the exact query and every r
     assert.doesNotMatch(plan.promptBlock, /\{\w+\}/, `${lang}: no placeholder left`);
   }
   assert.notEqual(planFor({}, 'en').promptBlock, planFor({}, 'pt-BR').promptBlock);
+});
+
+// 02/12/2026 (spec part A): the meeting routine marks every capture with
+// `evento:<calendar_event_id>`, so a meeting note of the same event, reached
+// by the daily round, adds only what that capture lacks.
+test('the meeting-notes block carries the marker rule', () => {
+  for (const lang of LANGS) {
+    const line = createTranslator(lang)('sources.meeting_notes.marker');
+    assert.ok(planFor({}, lang).promptBlock.split('\n').includes(line), lang);
+    assert.ok(line.includes('`evento:<'), `${lang}: the marker, as the routine writes it`);
+    assert.ok(!planFor({ enabled: false }, lang).promptBlock.includes(line), `${lang}: not in a block that is off`);
+  }
 });
 
 // 30/09/2026 (docs/incidents.md): the connector answers "not found" both for
@@ -577,7 +590,8 @@ const BOUND = `modifiedTime > '${SINCE}'`;
 const FOLDER_QUERY = `${PARENT} and ${MIME} and ${CREATED} and ${BOUND}`;
 const OTHER_QUERY = FOLDER_QUERY.replace(FOLDER, OTHER_FOLDER);
 
-// The block as it was before the third door: two doors, eight lines.
+// The block without the third door: two doors, nine lines since the marker
+// rule (02/12/2026).
 function twoDoorBlock(lang, plan) {
   const t = createTranslator(lang);
   return [
@@ -586,6 +600,7 @@ function twoDoorBlock(lang, plan) {
     t('sources.meeting_notes.attachments_any', { metadata: METADATA }),
     t('sources.meeting_notes.read', { tool: READ }),
     t('sources.meeting_notes.distill'),
+    t('sources.meeting_notes.marker'),
     t('sources.meeting_notes.no_access'),
     t('sources.meeting_notes.speakers'),
     t('sources.meeting_notes.never_download'),

@@ -44,6 +44,13 @@ export function readQueue(root, env = process.env) {
   }
 }
 
+// Whether a landing has anything to look at: an entry, or a queue that cannot
+// be read, which is never taken for an empty one. Nothing there: no rules are
+// read and nothing is fetched (ruling R20b).
+export function holdsAnything(queue) {
+  return queue.state === 'invalid' || queue.state === 'unreadable' || queue.entries.length > 0;
+}
+
 function change(root, env, waitMs, fn) {
   let file;
   try {

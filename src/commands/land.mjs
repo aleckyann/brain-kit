@@ -6,19 +6,11 @@ import { CONFIG_FILENAME } from '../config.mjs';
 import { findVaultRoot } from '../vault.mjs';
 import { acquireLock } from '../guards/lock.mjs';
 import { GuardError } from '../guards/location.mjs';
-import { landingConfig } from '../landing/config.mjs';
-import { landQueue } from '../landing/land.mjs';
+import { runLanding } from '../landing/land.mjs';
 import { removeLease } from '../intraday/lease.mjs';
-import { recordIntradayRun } from '../intraday/run-record.mjs';
-import { loadMachine } from '../config.mjs';
-import { stateDirFor } from '../state.mjs';
-import { readQueue } from '../landing/queue.mjs';
+import { recordIntradayRunOf } from '../intraday/run-record.mjs';
 
 const OUTCOMES = ['captured', 'nothing_new', 'connector_missing', 'failed'];
-// R22: the whole call fits a two-minute Bash call.
-// The landing config fetch asks the remote twice (published branch, then fetch): 15s each, 30s at most.
-const FETCH_TIMEOUT_MS = 15000;
-const TOTAL_MS = 100000;
 
 export async function runLand(argv, io, t, deps = {}) {
   const env = deps.env ?? process.env;
@@ -60,27 +52,16 @@ export async function runLand(argv, io, t, deps = {}) {
     }
     throw error;
   }
-  const started = (deps.now ?? Date.now)();
   let closing = { landed: [], kept: [] };
   try {
     // The rules are the default branch's, fetched now; the checkout's copy does not count (ruling R20).
-    const rules = (deps.landingConfig ?? landingConfig)(root, { env, timeout: deps.fetchTimeoutMs ?? FETCH_TIMEOUT_MS });
-    if (rules.problem === null && rules.config.git?.auto_merge !== true) {
+    const result = await runLanding(root, { env, deps });
+    if (result.disabled) {
       io.stdout.write(`${t('land.disabled')}\n`);
       return EXIT.OK;
     }
-    let result;
-    if (rules.problem === null) {
-      result = await (deps.landQueue ?? landQueue)(root, {
-        config: rules.config, env, now: deps.now, sleep: deps.sleep, pollMs: deps.pollMs, maxWaitMs: deps.maxWaitMs, ghTimeoutMs: deps.ghTimeoutMs, deadlineMs: Math.max(0, (deps.deadlineMs ?? TOTAL_MS) - ((deps.now ?? Date.now)() - started)),
-      });
-    } else {
-      // No rules, no merge: what is queued stays, each entry saying why.
-      io.stderr.write(`${t('land.no_rules', { problem: rules.problem })}\n`);
-      const queue = readQueue(root, env);
-      const unreadable = queue.state === 'invalid' || queue.state === 'unreadable';
-      result = { landed: [], dropped: [], kept: queue.entries.map((e) => ({ branch: e.branch, reason: rules.problem })), problem: unreadable ? 'queue_unreadable' : null };
-    }
+    // No rules, no merge: what is queued stays, each entry saying why.
+    if (result.rulesProblem !== null) io.stderr.write(`${t('land.no_rules', { problem: result.rulesProblem })}\n`);
     const { landed, kept, dropped, problem } = result;
     closing = { landed, kept };
     if (problem !== null) {
@@ -102,13 +83,6 @@ export async function runLand(argv, io, t, deps = {}) {
 
 // Never throws: the run's own record and lease must not turn a landing into a failure.
 function closeIntradayRun({ root, env, outcome, reason = null, closing, t, io }) {
-  const stateDir = stateDirFor(root, env);
-  let machine = null;
-  try { machine = loadMachine(stateDir); } catch { /* no machine file: no notification */ }
-  try {
-    recordIntradayRun({ stateDir, machine, env, outcome, reason, landed: closing.landed.map((r) => r.number), kept: closing.kept, t });
-  } catch (error) {
-    io.stderr.write(`${t('land.record_failed', { detail: error.code ?? error.message })}\n`);
-  }
+  recordIntradayRunOf(root, { env, outcome, reason, landed: closing.landed.map((r) => r.number), kept: closing.kept, t, io });
   removeLease(root, { env });
 }

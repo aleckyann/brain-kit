@@ -174,7 +174,7 @@ import { promptOutsideVault, renderCuratePrompt } from './prompt.mjs';
 import { privacyLine } from '../privacy-policy.mjs';
 import { landingConfig } from '../landing/config.mjs';
 import { landQueue } from '../landing/land.mjs';
-import { readQueue } from '../landing/queue.mjs';
+import { holdsAnything, readQueue } from '../landing/queue.mjs';
 import { WAIT_REASONS } from '../landing/verdict.mjs';
 import { LEASE_TTL_MS, readLease } from '../intraday/lease.mjs';
 import { prepareKitWorktree } from '../worktree.mjs';
@@ -992,13 +992,6 @@ function heldOf(root, env, why = new Map(), fallback = 'not_landed') {
   const queue = readQueue(root, env);
   if (queue.state === 'invalid' || queue.state === 'unreadable') return [`${queue.file} (queue_unreadable)`];
   return queue.entries.map((e) => `${e.branch} (${why.get(e.branch) ?? fallback})`).sort();
-}
-
-// Whether a landing has anything to look at: an entry, or a queue that
-// cannot be read. Nothing there: no rules are read and nothing is fetched
-// (ruling R20b).
-function holdsAnything(queue) {
-  return queue.state === 'invalid' || queue.state === 'unreadable' || queue.entries.length > 0;
 }
 
 // One pass of the landing step (spec part C), never thrown: what last-run

@@ -2,7 +2,8 @@
 // never last-run.json (the daily round's), the watermark or incidents.jsonl.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ensureStateDir, STATE_FILES, writePrivate } from '../state.mjs';
+import { loadMachine } from '../config.mjs';
+import { ensureStateDir, stateDirFor, STATE_FILES, writePrivate } from '../state.mjs';
 import { notify } from '../notify.mjs';
 import { WAIT_REASONS } from '../landing/verdict.mjs';
 
@@ -46,5 +47,19 @@ export function recordIntradayRun({ stateDir, machine, env, now = new Date(), ou
   }
   if (needsPerson.length > 0 && JSON.stringify(previous?.needsPerson ?? []) !== JSON.stringify(needsPerson)) {
     notify({ machine, env, text: t('intraday.notify_kept', { branches: needsPerson.map((n) => n.replace(':', ' (') + ')').join(', ') }) });
+  }
+}
+
+// recordIntradayRun for the vault at `root`, from a command that closes or stops
+// a run: never throws, since the record must not turn the command's end into a
+// failure (one that fails is said on stderr). No machine file: no notification.
+export function recordIntradayRunOf(root, { env, now, outcome, reason = null, landed = [], kept = [], t, io }) {
+  const stateDir = stateDirFor(root, env);
+  let machine = null;
+  try { machine = loadMachine(stateDir); } catch { /* no machine file: no notification */ }
+  try {
+    recordIntradayRun({ stateDir, machine, env, now, outcome, reason, landed, kept, t });
+  } catch (error) {
+    io.stderr.write(`${t('land.record_failed', { detail: error.code ?? error.message })}\n`);
   }
 }
