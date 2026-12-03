@@ -151,7 +151,7 @@ export async function runIntradayPrompt({ root, config, env = process.env, now =
       tip = loadConfig(prepared.path);
       lang = langFor(tip, env);
       if (tip.intraday?.enabled !== true) return stop('disabled');
-      // Unreachable while validateConfig refuses the routine without auto-merge (R27); kept as the gate R29 names.
+      // The gate R29 names: auto-merge turned off at the tip is a valid configuration (R43), so the brake is this stop.
       if (tip.git?.auto_merge !== true) return recorded('auto_merge_off');
       localDay(now, tip.vault?.timezone);
       if (promptOutsideVault(prepared.path, tip, 'intraday') !== null) return recorded('config_invalid');

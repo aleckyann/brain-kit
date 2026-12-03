@@ -139,6 +139,9 @@ default `.brain-kit/prompts/intraday.md`), `signature`, `start_day`
 (`YYYY-MM-DD`, required when enabled), `scope` (`all` | `mine` |
 `shared_with_me`, default `all`), `read_transcript` (`ambiguity` | `never`,
 default `ambiguity`), `max_meetings` (meetings opened per run, default 6).
+`git.auto_merge` off with the routine on is a valid configuration: it is the
+brake, and each run stops as `auto_merge_off`, notified once (ruling R43,
+03/12/2026, which dropped the configuration rule of R27).
 
 **Registration.** `schedule install|uninstall|status --job intraday` works like
 `--job briefing`: install prints the `create_scheduled_task` values (taskId
@@ -246,7 +249,10 @@ Config: `git.auto_merge` (absent or `false` means off) and
 `git.auto_merge_paths` (folders or `.md` files a pull request may touch and
 still land; refused in config validation if it names a protected path,
 `scripts/`, a root-level `AGENTS.md`, `CLAUDE.md` or `GEMINI.md`, or anything
-that is not a folder or a `.md` file).
+that is not a folder or a `.md` file). With `intraday.enabled` and
+`git.auto_merge` both true, the list must cover `taxonomy.log`, or the
+configuration is invalid with a message naming both (ruling R43): a list that
+does not lets the routine write nothing, or write and block every run.
 
 - **Queue**: `<commonDir>/brain-kit-to-land.json`, so every worktree and every
   environment sees the same one, written like the ledger (guard file, temp,

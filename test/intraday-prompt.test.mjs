@@ -402,12 +402,12 @@ test('the tip turning the routine off, or auto-merge off with it on, stops the r
   assert.equal((await runIntraday(off)).out, stopLine('disabled'));
   assert.equal(readIntradayRun(off.state), null);
   assert.equal(readLease(off.vault, { env: off.env, now: NOW }).state, 'absent');
-  // On with auto-merge off is a configuration the kit refuses (R27).
-  const broken = world();
-  publishConfig(broken, (config) => { config.git.auto_merge = false; });
-  assert.equal((await runIntraday(broken)).out, stopLine('config_invalid'));
-  assert.equal(readIntradayRun(broken.state).reason, 'config_invalid');
-  assert.equal(readLease(broken.vault, { env: broken.env, now: NOW }).state, 'absent');
+  // On with auto-merge off is a valid configuration since R43: the brake is this run-time stop.
+  const braked = world();
+  publishConfig(braked, (config) => { config.git.auto_merge = false; });
+  assert.equal((await runIntraday(braked)).out, stopLine('auto_merge_off'));
+  assert.equal(readIntradayRun(braked.state).reason, 'auto_merge_off');
+  assert.equal(readLease(braked.vault, { env: braked.env, now: NOW }).state, 'absent');
 });
 
 test('the rendered prompt never names a CLI tool prefix', async () => {

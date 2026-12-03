@@ -826,7 +826,7 @@ was closed happens at the next launch. The `intraday` object of the configuratio
 
 | Key | Meaning |
 |---|---|
-| `enabled` | the routine is on; needs `git.auto_merge: true` and a `start_day` (the configuration is invalid otherwise). Absent means off |
+| `enabled` | the routine is on; needs a `start_day`, and with `git.auto_merge: true` the log (`taxonomy.log`) inside `git.auto_merge_paths`, or its captures could never land (the configuration is invalid otherwise). With `git.auto_merge` off at the default branch's tip, each run stops as `auto_merge_off`: that is the brake. Absent means off |
 | `schedule` | five-field cron, local time; the pack's default is `*/15 7-21 * * *`. **Write it in the vault's configuration**: `schedule install --job intraday` refuses without it, there is no runtime default |
 | `signature` | the first line of the task's prompt; the curator drops sessions that start with it from the transcripts source. **Write it in the configuration too**, same refusal |
 | `start_day` | `YYYY-MM-DD` of the day the routine was turned on; Claude Meetings counts from it, no backfill |

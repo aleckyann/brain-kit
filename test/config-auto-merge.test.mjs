@@ -14,7 +14,8 @@ const intraday = (extra = {}) => ({
 test('the new keys validate when well formed', () => {
   const config = base();
   config.git.auto_merge = true;
-  config.git.auto_merge_paths = ['memoria/', 'index.md'];
+  // The fixture's log, memory/log.md, sits inside the list (R43).
+  config.git.auto_merge_paths = ['memory/', 'index.md'];
   config.curate.worktree = true;
   config.intraday = intraday();
   assert.deepEqual(validateConfig(config), []);
@@ -44,22 +45,42 @@ test('intraday enabled without start_day is refused', () => {
   assert.ok(validateConfig(config).some((e) => e.startsWith('$.intraday.start_day')));
 });
 
-// R27: without auto-merge every run would propose the same meetings again.
-test('intraday enabled without git.auto_merge true is refused', () => {
+// R43: auto-merge off is the brake, never an invalid configuration (prompt intraday
+// stops with auto_merge_off at run time); the routine with auto-merge on must be able
+// to land its own captures, so the log sits inside auto_merge_paths.
+test('intraday enabled with git.auto_merge absent or false is valid: the brake is a run-time stop', () => {
   for (const autoMerge of [undefined, false]) {
     const config = base();
     if (autoMerge === undefined) delete config.git.auto_merge;
     else config.git.auto_merge = autoMerge;
     config.intraday = intraday();
-    assert.ok(validateConfig(config).some((e) => e.startsWith('$.intraday.enabled')), String(autoMerge));
+    assert.deepEqual(validateConfig(config), [], String(autoMerge));
+  }
+});
+
+test('intraday and auto-merge on need the log inside auto_merge_paths, and the message names both', () => {
+  for (const paths of [undefined, [], ['notes/'], ['memory'], ['memory/log.md.bak.md'], ['memoria/']]) {
+    const config = base();
+    config.git.auto_merge = true;
+    if (paths !== undefined) config.git.auto_merge_paths = paths;
+    config.intraday = intraday();
+    const problems = validateConfig(config).filter((e) => e.startsWith('$.intraday.enabled'));
+    assert.equal(problems.length, 1, JSON.stringify(paths));
+    assert.match(problems[0], /taxonomy\.log \(memory\/log\.md\)/);
+    assert.match(problems[0], /git\.auto_merge_paths/);
+  }
+  for (const paths of [['memory/'], ['memory/log.md'], ['index.md', 'memory/']]) {
+    const config = base();
+    config.git.auto_merge = true;
+    config.git.auto_merge_paths = paths;
+    config.intraday = intraday();
+    assert.deepEqual(validateConfig(config), [], JSON.stringify(paths));
   }
   const off = base();
+  off.git.auto_merge = true;
+  off.git.auto_merge_paths = ['notes/'];
   off.intraday = intraday({ enabled: false });
-  assert.deepEqual(validateConfig(off), [], 'a routine turned off needs no auto-merge');
-  const on = base();
-  on.git.auto_merge = true;
-  on.intraday = intraday();
-  assert.deepEqual(validateConfig(on), []);
+  assert.deepEqual(validateConfig(off), [], 'a routine turned off puts no rule on the list');
 });
 
 test('a schedule that is not five cron fields is refused', () => {

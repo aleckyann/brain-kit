@@ -33,7 +33,9 @@ The setting is read from the vault's local checkout before the sync.
 The meeting routine. Claude Meetings cannot be read from the CLI (its sign-in lacks
 `user:projects:read`; docs/incidents.md, 02/12/2026), so the routine is a scheduled task of the
 Claude desktop application, every 15 minutes by default: `intraday.*` in the configuration
-(`enabled` needs `git.auto_merge: true` and a `start_day`; `schedule` and `signature` must be
+(`enabled` needs a `start_day`, and with `git.auto_merge: true` the log inside
+`git.auto_merge_paths`; with auto-merge off each run stops as `auto_merge_off`, the brake;
+`schedule` and `signature` must be
 written in the vault's configuration), `schedule install|status|uninstall --job intraday`,
 `brain-kit prompt intraday`, which takes the lock, writes a 30 minute lease the daily round
 waits for, lands the queue and prepares a worktree before printing the session's

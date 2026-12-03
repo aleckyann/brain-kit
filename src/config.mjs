@@ -5,6 +5,7 @@ import { KIT_ROOT } from './version.mjs';
 import { decodeBytes } from './io.mjs';
 import { unsafeRuleCharacters } from './curate/rule-path.mjs';
 import { PROTECTED_PATHS } from './curate/tools.mjs';
+import { pathAllowed } from './landing/verdict.mjs';
 
 export const CONFIG_FILENAME = 'brain-kit.config.json';
 export const MACHINE_FILENAME = 'machine.json';
@@ -64,9 +65,11 @@ export function validateConfig(config) {
   if (intraday?.enabled === true && typeof intraday.start_day !== 'string') {
     errors.push('$.intraday.start_day: required (YYYY-MM-DD) when intraday.enabled is true');
   }
-  // R27: the routine never runs without auto-merge, or every run would propose the same meetings again.
-  if (intraday?.enabled === true && config?.git?.auto_merge !== true) {
-    errors.push('$.intraday.enabled: true only with git.auto_merge true (the meeting routine needs auto-merge)');
+  // R43: auto-merge off is a brake the routine meets at run time (auto_merge_off), never an invalid
+  // configuration; with both on, the routine's own captures must be able to land.
+  const log = config?.taxonomy?.log;
+  if (intraday?.enabled === true && config?.git?.auto_merge === true && typeof log === 'string' && !pathAllowed(log, Array.isArray(paths) ? paths : [])) {
+    errors.push(`$.intraday.enabled: taxonomy.log (${log}) must be inside git.auto_merge_paths, or the meeting routine's captures never land`);
   }
   return errors;
 }

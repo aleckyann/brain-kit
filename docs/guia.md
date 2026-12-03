@@ -407,8 +407,9 @@ tiver a mudança.
 
 A rotina de reuniões registra cada reunião do Claude Meetings uns 15 minutos depois que ela
 termina. O login do CLI não lê o Claude Meetings, então a rotina é uma tarefa agendada do
-aplicativo desktop do Claude, como o briefing: ligue `intraday.enabled: true` (exige
-`git.auto_merge: true` e um `intraday.start_day`), escreva `intraday.schedule` (um cron de
+aplicativo desktop do Claude, como o briefing: ligue `intraday.enabled: true` (exige um
+`intraday.start_day` e `git.auto_merge: true`, com o seu log dentro de `git.auto_merge_paths`;
+com o auto-merge desligado, cada execução para e avisa você uma vez), escreva `intraday.schedule` (um cron de
 cinco campos, como `*/15 7-21 * * *`) e `intraday.signature` no seu `brain-kit.config.json`
 (o `schedule install --job intraday` se recusa sem eles), rode o comando e crie no aplicativo a
 tarefa que ele imprime. Custa uma sessão a cada 15 minutos, do mesmo limite de uso da rodada.

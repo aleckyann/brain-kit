@@ -554,8 +554,9 @@ default branch takes effect once your checkout has the change.
 
 The meeting routine records each Claude Meetings meeting about 15 minutes after it ends.
 The CLI's sign-in cannot read Claude Meetings, so the routine is a scheduled task of the
-Claude desktop application, like the briefing: set `intraday.enabled: true` (it needs
-`git.auto_merge: true` and an `intraday.start_day`), write `intraday.schedule` (a
+Claude desktop application, like the briefing: set `intraday.enabled: true` (it needs an
+`intraday.start_day` and `git.auto_merge: true`, with your log inside `git.auto_merge_paths`;
+with auto-merge off, each run stops and tells you once), write `intraday.schedule` (a
 five-field cron, such as `*/15 7-21 * * *`) and `intraday.signature` in your
 `brain-kit.config.json` (`schedule install --job intraday` refuses without them), run it,
 and create the task it prints in the application. It costs a session every 15 minutes
