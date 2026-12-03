@@ -29,7 +29,10 @@ export function readLease(root, { env = process.env, now = new Date() } = {}) {
   }
   if (lease === null || typeof lease !== 'object' || !isTime(lease.at) || !isTime(lease.expiresAt)) return { state: 'invalid' };
   const { at, expiresAt } = lease;
-  return { state: now.getTime() < Date.parse(expiresAt) ? 'fresh' : 'stale', at, expiresAt };
+  const end = Date.parse(expiresAt);
+  // A lease the kit wrote is never more than one TTL ahead and never ends before it starts.
+  if (Date.parse(at) > end || end - now.getTime() > LEASE_TTL_MS) return { state: 'invalid' };
+  return { state: now.getTime() < end ? 'fresh' : 'stale', at, expiresAt };
 }
 
 export function writeLease(root, { env = process.env, now = new Date(), ttlMs = LEASE_TTL_MS } = {}) {

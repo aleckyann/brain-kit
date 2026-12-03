@@ -49,6 +49,14 @@ test('unreadable content is invalid', () => {
   }
 });
 
+test('a lease that expires far ahead, or ends before it starts, is invalid', () => {
+  const dir = repo();
+  writeLease(dir, { now: T0, ttlMs: 365 * 24 * 3600 * 1000 });
+  assert.equal(readLease(dir, { now: T0 }).state, 'invalid');
+  writeFileSync(leasePath(dir), JSON.stringify({ at: after(1000).toISOString(), expiresAt: T0.toISOString() }));
+  assert.equal(readLease(dir, { now: T0 }).state, 'invalid');
+});
+
 test('removeLease deletes the file and tolerates a missing one', () => {
   const dir = repo();
   writeLease(dir, { now: T0 });
