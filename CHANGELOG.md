@@ -1,13 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (tagged `v0.2.0`, not on npm)
 
 A vault can now let the kit land the records it proposes, and capture meetings as they end.
 Until now every pull request the kit opened waited for the owner's merge: on 02/12/2026 the
 original vault had no Claude Meetings meeting in it (five ended and one failed, in the
 connector) and the daily round, which only covers closed days, was the only curation. All of
 it is off until the vault's configuration turns it on, and a vault that does nothing behaves
-as before.
+as before. The one change every vault gets from the landing and meeting work is that the
+daily round now waits up to 150 seconds for a lock another kit command holds, instead of
+exiting 75 at once. Two smaller changes below reach every vault as well: the day anchor in
+`sources` and the `unique-keys` finding.
 
 Auto-merge. With `git.auto_merge: true` and `git.auto_merge_paths` (folders and `.md` files;
 refused in configuration when it names `scripts/`, a root `AGENTS.md`, `CLAUDE.md` or
