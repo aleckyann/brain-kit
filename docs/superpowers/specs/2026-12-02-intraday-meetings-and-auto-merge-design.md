@@ -215,11 +215,19 @@ its own) lands the queue (part C), writes
 queued, reason }`, a name added to `STATE_FILES`), having removed the lease
 first (M5), and notifies once per condition (`connector_missing`, a pull request that cannot
 land, by part C's shared rule). It never touches `last-run.json`, the
-watermark or `incidents.jsonl`. Whatever the outcome, a routine whose last
-good run (`captured` or `nothing_new`; with none, its first record) is more
-than six hours old when another outcome is recorded is notified once per
-`lastGoodAt` value (ruling R39), and the briefing's `landed` block says so
-once it is more than a day old (part D). A lock it cannot take, held or
+watermark or `incidents.jsonl`. The routine's alarm (ruling R39, as the
+follow-up of 03/12/2026 reads it) counts from the first bad record after the
+last good one, kept as `badSince`, never from the last good run, since the
+night between the last tick and the first is longer than six hours. A bad
+record is `failed`, `connector_missing`, or `stopped` for any reason but
+`offline`, `lock_held` and `auto_merge_off`; `captured`, `nothing_new` and
+`partial` (it captured meetings) clear `badSince`; a record with one of those
+three reasons neither sets nor clears it. A bad record six hours or more after
+`badSince` is notified once per `badSince` value, never on the `offline` or
+`lock_held` paths, and the briefing's `landed` block says so once `badSince` is
+more than a day old (part D). The outcome's own notice compares with the last
+record whose reason is not `offline` or `lock_held`, so neither makes it be said
+again and `auto_merge_off` is notified once. A lock it cannot take, held or
 unusable, still writes the record (reason `lock_held` or `lock_unusable`) and
 removes the lease (rulings R25 and M10).
 
@@ -314,14 +322,17 @@ does not lets the routine write nothing, or write and block every run.
   notification.
 - **Notices** (ruling R42, one rule for both routines): a kept entry whose
   reason is a wait (the verdict's waits, `fetch_failed`, `view_failed`) is
-  notified only once its queue entry has waited more than two hours; one that
-  needs a person at once. What was notified is recorded once for both
-  routines, `<commonDir>/brain-kit-notified.json` (`{ "<branch>:<reason>":
-  "<at>" }`, pruned of branches no longer queued), so a red pull request is
-  notified once across both, and no `offline` or `lock_held` record resets it.
-  Conditions that are not about one queued entry (`connector_missing`,
-  `stopped`, a queue that cannot be read) keep each routine's own
-  once-per-change rule. A rules problem holds every queued entry with that
+  notified only once the same `branch:reason` has been seen for two hours,
+  counted from the first run that saw it, never from the queue entry's `at`
+  (the follow-up of 03/12/2026: an entry queued at 21:45 that meets a failed
+  fetch at 07:00 is not notified at 07:00); one that needs a person at once.
+  What was notified, and when each wait was first seen, is recorded once for
+  both routines, `<commonDir>/brain-kit-notified.json` (`{ told, seen }`, each
+  `{ "<branch>:<reason>": "<at>" }`, pruned of branches no longer queued), so a
+  red pull request is notified once across both, and no `offline` or
+  `lock_held` record resets it. Conditions that are not about one queued entry
+  (`connector_missing`, `stopped`, a queue that cannot be read) keep each
+  routine's own once-per-change rule. A rules problem holds every queued entry with that
   problem as its reason, in both routines.
 - Merge commits, as the repository's history uses.
 
@@ -336,9 +347,11 @@ the branch gives it (the daily round's starting or closing landing in
 none when no record does (ruling R40). A record found already merged (a merge
 by a person, or one whose answer was lost) is said as found merged, never as
 merged by the kit, here and in `land`'s output (M3). With the meeting routine on, one more
-line when its last good run is more than 24 hours old, or it has records but
-never had one: "the meeting routine has read nothing since DD/MM/YYYY HH:MM
-(last outcome: ...)" (ruling R39). In the default block list of both packs.
+line when its `badSince` is more than 24 hours old: "the meeting routine has
+been failing since DD/MM/YYYY HH:MM (last outcome: ...)", and, apart from it,
+one when its last record is more than 24 hours old: "the meeting routine has
+not run since DD/MM/YYYY HH:MM" (ruling R39, as the follow-up of 03/12/2026
+reads it). In the default block list of both packs.
 
 ### E. Texts that say "a person merges"
 

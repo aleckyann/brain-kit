@@ -560,7 +560,13 @@ with auto-merge off, each run stops and tells you once), write `intraday.schedul
 five-field cron, such as `*/15 7-21 * * *`) and `intraday.signature` in your
 `brain-kit.config.json` (`schedule install --job intraday` refuses without them), run it,
 and create the task it prints in the application. It costs a session every 15 minutes
-from the same usage limit as the round. [docs/scheduling.md](scheduling.md#auto-merge-the-kit-worktree-and-the-meeting-routine)
+from the same usage limit as the round. If its runs keep failing (a failed session, a
+missing connector, a stop that needs you) for six hours, counted from the first failure after
+a run that worked, it tells you once, so if the last run of the evening worked, a failure at
+the first run of the morning never sets it off. A run held back by the network or by another
+kit run, or stopped by the auto-merge brake, counts neither way and never sets it off. The
+briefing's `landed` block says when the routine has been failing, or has not run, for more
+than a day. [docs/scheduling.md](scheduling.md#auto-merge-the-kit-worktree-and-the-meeting-routine)
 has the rules, the keys and the outcomes.
 
 ## The morning briefing

@@ -185,9 +185,9 @@ once broke a real routine.
    exit 75, `reasonCode` `landing_pending`, so a capture waiting to land is never captured
    a second time. It is notified by the rule the meeting routine shares
    ([below](#auto-merge-the-kit-worktree-and-the-meeting-routine)): a pull request kept for
-   a reason a person must act on at once, a wait only once it has waited more than two
-   hours, and each condition once, whichever routine meets it first. A queue that cannot be
-   read is notified once per change.
+   a reason a person must act on at once, a wait only once the same wait has been seen for
+   two hours, and each condition once, whichever routine meets it first. A queue that cannot
+   be read is notified once per change.
 5. **Sync.** The default branch is brought level with its remote. Behind: fast-forward.
    Diverged: exit 1, because retrying cannot fix it and a person has to reconcile the two
    histories. An operation in progress or a dirty tree in the way: exit 75. The reasons
@@ -814,10 +814,13 @@ waiting to land is never captured twice, and a red default branch stops curation
 notification. Both routines notify the queue by one rule: a pull request kept for a reason
 a person must act on (red checks, a conflict, a path outside the list, a moved head) is
 notified at once; a wait (checks still running or missing, a mergeable state GitHub has not
-computed, the deadline, a fetch or a `gh pr view` that failed) only once its queue entry has
-waited more than two hours. Each condition (a branch and its reason) is notified once,
-whichever routine meets it first: what was said is recorded in `brain-kit-notified.json` in
-the git common directory, pruned of branches no longer queued. Only pull requests the kit queued ever land (a `propose` by hand queues too, and the next
+computed, the deadline, a fetch or a `gh pr view` that failed) only once the same branch has
+been seen waiting for the same reason for two hours, counted from the first run that saw it,
+never from when it was queued: a pull request queued at 21:45 that meets a failed fetch at
+07:00 is notified at 09:00, if the fetch still fails then. Each condition (a branch and its
+reason) is notified once, whichever routine meets it first: what was said, and when each wait
+was first seen, is recorded in `brain-kit-notified.json` in the git common directory, pruned of
+branches no longer queued. Only pull requests the kit queued ever land (a `propose` by hand queues too, and the next
 run lands it); one opened any other way waits for you, and so does a pull request whose
 head moved after `propose`.
 
@@ -894,11 +897,25 @@ lock) and `lease_fresh` (another session is at work) record nothing and notify n
 next run tries again. `offline` (the rules could not be fetched) is recorded and never
 notified. The others (`config_invalid`, `lock_unusable`, `auto_merge_off`, `landing_pending`,
 `worktree_failed`, `internal_error`) need a person: they are recorded as `stopped` and
-notified once per condition. Whatever the outcome or the stop, a routine that keeps ending
-without a good run (`captured` or `nothing_new`) more than six hours after its last good one
-(or its first record, when it never had one) is notified once per last good run: it has read
-nothing since then. The briefing's `landed` block says the same once a day has passed
-([briefing.md](briefing.md#the-blocks)). The routine costs one session per
+notified once per condition. A run recorded as `offline`, or a close that found the lock held
+(`lock_held`), in between never makes one be said again, so the `auto_merge_off` brake is
+notified once.
+
+**The routine's alarm.** A run that ends `failed` or `connector_missing`, or stops for any
+reason but `offline`, `lock_held` and `auto_merge_off`, is a bad run. The first bad run after
+a good one starts a bad stretch (`badSince` in the record), and the next `captured`,
+`nothing_new` or `partial` run ends it (`partial` captured meetings too). A run whose reason is
+`offline`, `lock_held` or `auto_merge_off` neither starts nor ends one: the first two are
+waits, and the third is your brake, which has its own single notice. When a bad run comes six
+hours or more after its stretch began, you are notified once for that stretch: the routine
+has been failing since then. The six hours count from the first failure, never from the last
+good run, because the night between the last run (about 21:45 at the default schedule) and
+the first (about 07:00) is longer than that: after a good evening, the first run of the
+morning says nothing, offline or failed. A stretch that began before the night does count
+the night: a routine that failed at 21:00 and 21:45 and fails again at 07:15 is notified
+then. The briefing's `landed` block says when the routine has been failing for more
+than a day, and, apart from that, when its last record is more than a day old, so it has not
+run ([briefing.md](briefing.md#the-blocks)). The routine costs one session per
 run, about 60 a day at the default schedule, on the same weekly usage limit as the round
 ([When the usage limit is spent](#when-the-usage-limit-is-spent)); a run with nothing new
 ends after one listing and one search.

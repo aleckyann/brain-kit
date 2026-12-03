@@ -476,10 +476,11 @@ function landedLines(landed, t, tz) {
   const merged = landed.records.length > 0
     ? landed.records.map((r) => t(r.found_merged === true ? 'briefing.landed_found_merged' : 'briefing.landed_item', { number: r.number, title: r.title, url: r.url }))
     : [t('briefing.landed_none')];
-  // Ruling R39: a meeting routine that has read nothing for a day is said here, where the owner reads what landed.
+  // Ruling R39: a meeting routine failing, or not run, for a day is said here, where the owner reads what landed.
   const silent = landed.silent ? [t('briefing.landed_silent', { since: humanInstant(landed.silent.since, tz) ?? landed.silent.since, outcome: landed.silent.outcome ?? '-' })] : [];
+  const idle = landed.idle ? [t('briefing.landed_idle', { since: humanInstant(landed.idle.since, tz) ?? landed.idle.since })] : [];
   const held = landed.pending.map((p) => (p.reason === null ? t('briefing.landed_pending', { branch: p.branch }) : t('briefing.landed_pending_reason', { branch: p.branch, reason: p.reason })));
-  return [...merged, ...held, ...silent];
+  return [...merged, ...held, ...silent, ...idle];
 }
 
 function blindSpotsBlock(readList, log, { t }) {

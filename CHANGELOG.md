@@ -22,9 +22,9 @@ from the default branch's fetched tip, never from the checkout. The daily round 
 queue at its start and its end, and fails closed: a queue that is not empty before the model
 stops the round with exit 75 (`landing_pending`), so a capture waiting to land is never
 captured twice. Both routines notify the queue by one rule: a pull request a person must act
-on at once, a wait (checks running, a fetch that failed) only after two hours, and each
-condition once across both, recorded in `brain-kit-notified.json` in the git common
-directory. The briefing gains a `landed` block (what merged without a person since the
+on at once, a wait (checks running, a fetch that failed) only after the same wait has been
+seen for two hours, never by how long the entry has been queued, and each condition once
+across both, recorded in `brain-kit-notified.json` in the git common directory. The briefing gains a `landed` block (what merged without a person since the
 previous briefing, a pull request found already merged said as such, and what is still
 queued with its latest reason), in both packs' default list. The curate
 prompt's approval lines no longer say that the owner's merge is the only door: the agent
@@ -51,9 +51,11 @@ written in the vault's configuration), `schedule install|status|uninstall --job 
 waits for, lands the queue and prepares a worktree before printing the session's
 instructions, and `brain-kit land --intraday --outcome <captured|nothing_new|partial|
 connector_missing|failed>`, which closes the run in `last-run-intraday.json` without touching
-the round's `last-run.json`, watermark or incidents. A routine that keeps ending without a
-good run more than six hours after its last one is notified once, and the `landed` block says
-it once a day has passed. A meeting the daily round captured from its Gemini note and the
+the round's `last-run.json`, watermark or incidents. A routine whose runs keep failing for
+six hours, counted from the first failure after a run that worked (the night between the last
+run and the first is longer than that), is notified once; an offline run, a held lock and the
+`auto_merge_off` brake, which is notified once on its own, count neither way. The `landed`
+block says when the routine has been failing, or has not run, for more than a day. A meeting the daily round captured from its Gemini note and the
 routine captured from Claude Meetings meet through `evento:<calendar_event_id>`, which both
 write and both search, so neither captures it twice. `doctor` gains the `intraday` check, and
 the curator keeps the routine's sessions out of the transcripts source by signature and task

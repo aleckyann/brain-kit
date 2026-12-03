@@ -210,10 +210,10 @@ function incidentFacts(stateDir, now, tz) {
 // landing queue still holds, each `{ branch, reason }` with the reason the
 // most recent record gives it (ruling R40, heldReasons), null when none does.
 // Never throws: a log that cannot be read is a
-// `problem` code, and a corrupt line is counted into one. `silent` (ruling
-// R39): with the meeting routine on in `config`, the last good run it
-// recorded when that is more than a day old, or its first record when it never
-// had one, with its last outcome; null otherwise.
+// `problem` code, and a corrupt line is counted into one. `silent` and `idle`
+// (ruling R39, as the follow-up of 03/12/2026 reads it), with the meeting
+// routine on in `config`: its bad stretch (badSince) with its last outcome, and
+// its last record's time, each when more than a day old; null otherwise.
 export function landedFacts({ root, stateDir, now, env, config = null }) {
   let since = new Date(now.getTime() - DAY_MS);
   try {
@@ -235,7 +235,7 @@ export function landedFacts({ root, stateDir, now, env, config = null }) {
   if (problem === null && (queue.state === 'invalid' || queue.state === 'unreadable')) problem = `queue_${queue.state}`;
   const reasons = heldReasons(stateDir);
   const pending = queue.entries.map((entry) => ({ branch: entry.branch, reason: reasons.get(entry.branch) ?? null }));
-  return { since: since.toISOString(), records, pending, problem, silent: routineSilence(config, stateDir, now) };
+  return { since: since.toISOString(), records, pending, problem, ...routineSilence(config, stateDir, now) };
 }
 
 // Each branch's reason from the most recent record that names it: the daily
@@ -267,13 +267,12 @@ function heldReasons(stateDir) {
 }
 
 function routineSilence(config, stateDir, now) {
-  if (config?.intraday?.enabled !== true) return null;
-  const run = readIntradayRun(stateDir);
-  if (run === null) return null;
-  const good = typeof run.lastGoodAt === 'string' ? Date.parse(run.lastGoodAt) : NaN;
-  if (!Number.isNaN(good) && now.getTime() - good <= DAY_MS) return null;
-  const since = Number.isNaN(good) ? run.firstAt ?? run.at : run.lastGoodAt;
-  return typeof since === 'string' ? { since, outcome: run.outcome ?? null } : null;
+  const run = config?.intraday?.enabled === true ? readIntradayRun(stateDir) : null;
+  const old = (at) => typeof at === 'string' && now.getTime() - Date.parse(at) > DAY_MS;
+  return {
+    silent: old(run?.badSince) ? { since: run.badSince, outcome: run.outcome ?? null } : null,
+    idle: old(run?.at) ? { since: run.at } : null,
+  };
 }
 
 // Each source a round reads (curate's own active list), with its watermark

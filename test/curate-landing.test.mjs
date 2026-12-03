@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { runCurate } from '../src/commands/curate.mjs';
 import { acquireLock } from '../src/guards/lock.mjs';
 import { LEASE_TTL_MS, leasePath, readLease, removeLease, writeLease } from '../src/intraday/lease.mjs';
-import { enqueue, queuePath, readLanded, readQueue } from '../src/landing/queue.mjs';
+import { enqueue, notifiedPath, queuePath, readLanded, readQueue } from '../src/landing/queue.mjs';
 import { runLand } from '../src/commands/land.mjs';
 import { createTranslator } from '../src/lang.mjs';
 import { EXIT } from '../src/exit-codes.mjs';
@@ -480,12 +480,20 @@ test('a red pull request the meeting routine said is not said again by the daily
   assert.equal(w.notifications().length, 1, 'the round met the same condition: said already');
 });
 
-test('a wait is said once its pull request has waited more than two hours, and once only', async () => {
+// The follow-up of 03/12/2026: the two hours are the wait's own, from the first run that met it.
+test('a wait is said once the same wait has been seen for two hours, never by its queue entry\'s age, and once only', async () => {
   const w = makeCurateWorld({ autoMerge: true });
   const commit = w.queuePr('bot/slow');
-  // Queued three hours ago.
+  // Queued three hours ago: that alone says nothing.
   assert.equal(enqueue(w.vault, { branch: 'bot/slow', commit, at: new Date(Date.now() - 3 * 3600000).toISOString(), opened: true }, { env: w.env }).ok, true);
   w.landSpec({ 'bot/slow': { views: [slow(commit)], merge: MERGE } });
+  assert.equal((await curateInProcess(w, NO_WAIT)).status, EXIT.TEMPFAIL);
+  assert.deepEqual(w.notifications(), [], 'first seen by this round');
+  // The same wait, first seen three hours ago.
+  const record = JSON.parse(readFileSync(notifiedPath(w.vault, w.env), 'utf8'));
+  assert.ok('bot/slow:checks_pending' in record.seen, JSON.stringify(record));
+  record.seen['bot/slow:checks_pending'] = new Date(Date.now() - 3 * 3600000).toISOString();
+  writeFileSync(notifiedPath(w.vault, w.env), JSON.stringify(record));
   for (let i = 0; i < 2; i += 1) assert.equal((await curateInProcess(w, NO_WAIT)).status, EXIT.TEMPFAIL);
   assert.match(w.lastRun().reason, /bot\/slow \(checks_pending\)/);
   assert.deepEqual(w.notifications().map((call) => call.at(-1)), [w.lastRun().reason]);

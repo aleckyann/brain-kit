@@ -10,7 +10,7 @@ import { acquireLock, currentIdentity } from '../src/guards/lock.mjs';
 import { GUARD_FILES } from '../src/guards/location.mjs';
 import { enqueue } from '../src/landing/queue.mjs';
 import { leasePath, readLease, writeLease } from '../src/intraday/lease.mjs';
-import { readIntradayRun } from '../src/intraday/run-record.mjs';
+import { readIntradayRun, recordIntradayRun } from '../src/intraday/run-record.mjs';
 import { intradayWindow } from '../src/intraday/prompt.mjs';
 import { localDay } from '../src/guards/watermark.mjs';
 import { STATE_FILES } from '../src/state.mjs';
@@ -42,6 +42,13 @@ async function land(w, args, { result = queueResult(), ...deps } = {}) {
   return { code, stderr };
 }
 const stateFile = (w, name) => join(w.env.BRAIN_KIT_STATE_DIR, name);
+
+// The run record written straight, each run at the time it names (`more` adds root and kept).
+const at = (iso) => new Date(`2026-12-${iso}:00.000Z`);
+function routine(w) {
+  const machine = JSON.parse(readFileSync(stateFile(w, 'machine.json'), 'utf8'));
+  return (now, outcome, reason = null, more = {}) => recordIntradayRun({ stateDir: w.env.BRAIN_KIT_STATE_DIR, machine, env: w.env, now, outcome, reason, t, ...more });
+}
 
 test('land --intraday writes last-run-intraday and removes the lease', async () => {
   const w = setup();
@@ -104,8 +111,8 @@ test('partial keeps lastGoodAt and notifies nothing, so the next window still re
   const record = readIntradayRun(dir);
   assert.equal(record.outcome, 'partial');
   assert.equal(record.lastGoodAt, older);
-  // No notice of its own (R31); the one notice is R39's, the routine silent since three days.
-  assert.deepEqual(w.notified(), [t('intraday.notify_silent', { since: shownInstant(older), outcome: 'partial' })]);
+  // No notice of its own (R31), and no alarm either: partial captured meetings, so it is no failure.
+  assert.deepEqual(w.notified(), []);
   const window = intradayWindow({ startDay: '2026-01-01', lastGoodAt: record.lastGoodAt, now: new Date(), tz: 'UTC' });
   assert.equal(window.sinceDay, localDay(new Date(older), 'UTC'));
 });
@@ -208,43 +215,96 @@ test('R42: a lock_held close in between does not make the routine say a still-re
   assert.equal(w.notified().length, 1, 'said once, whatever was recorded in between');
 });
 
-test('R42: a fetch that has failed for more than two hours is said once', async () => {
+// The follow-up of 03/12/2026: a wait's two hours are the condition's, counted from the first run that met it.
+test('R42: a fetch that has failed for two hours is said once, counted from the first run that met it, not from the queue entry', () => {
   const w = setup();
-  assert.equal(enqueue(w.vault, { branch: 'bot/x', commit: 'a'.repeat(40), at: new Date(Date.now() - 3 * 3600000).toISOString(), opened: true }, { env: w.env }).ok, true);
-  for (let i = 0; i < 2; i += 1) await land(w, ['--intraday', '--outcome', 'captured'], { landingConfig: () => ({ config: null, problem: 'fetch_failed' }) });
+  // Queued by the last run of the evening.
+  assert.equal(enqueue(w.vault, { branch: 'bot/x', commit: 'a'.repeat(40), at: at('02T21:45').toISOString(), opened: true }, { env: w.env }).ok, true);
+  const run = routine(w);
+  const kept = [{ branch: 'bot/x', reason: 'fetch_failed' }];
+  run(at('03T07:00'), 'captured', null, { root: w.vault, kept });
+  assert.deepEqual(w.notified(), [], 'the morning\'s first failed fetch waits two hours of its own');
+  run(at('03T08:45'), 'captured', null, { root: w.vault, kept });
+  assert.deepEqual(w.notified(), []);
+  for (const hm of ['09:00', '09:15']) run(at(`03T${hm}`), 'captured', null, { root: w.vault, kept });
   assert.deepEqual(w.notified(), [t('intraday.notify_kept', { branches: 'bot/x (fetch_failed)' })]);
 });
 
-// Ruling R39: nothing else watches the routine's health.
-const hoursAgo = (h) => new Date(Date.now() - h * 3600000).toISOString();
-const previousRun = (w, fields) => writeFileSync(stateFile(w, STATE_FILES.LAST_RUN_INTRADAY), JSON.stringify({ at: hoursAgo(1), outcome: 'failed', reason: null, landed: [], queued: [], needsPerson: [], ...fields }));
+// Ruling R39, as the follow-up of 03/12/2026 reads it: the alarm counts from the first bad record after
+// the last good one (badSince), never from the last good run, which the night between 21:45 and 07:00
+// is longer than.
+const failing = (since) => t('intraday.notify_silent', { since: shownInstant(since.toISOString()), outcome: 'failed' });
 
-test('R39: a run that is not good, more than six hours after the last good one, is said once per lastGoodAt', async () => {
-  const w = setup();
-  const good = hoursAgo(7);
-  previousRun(w, { lastGoodAt: good });
-  for (let i = 0; i < 2; i += 1) await land(w, ['--intraday', '--outcome', 'failed']);
-  assert.deepEqual(w.notified(), [t('intraday.notify_silent', { since: shownInstant(good), outcome: 'failed' })]);
-  await land(w, ['--intraday', '--outcome', 'nothing_new']);
-  assert.equal(w.notified().length, 1, 'a good run says nothing');
-  // Hours later the routine falls silent again: a new lastGoodAt, said once more.
-  const later = hoursAgo(8);
-  previousRun(w, { ...readIntradayRun(w.env.BRAIN_KIT_STATE_DIR), lastGoodAt: later });
-  await land(w, ['--intraday', '--outcome', 'failed']);
-  assert.deepEqual(w.notified().slice(1), [t('intraday.notify_silent', { since: shownInstant(later), outcome: 'failed' })]);
+test('R39: the first run of the morning after a good one at 21:45 says nothing, offline or failed', () => {
+  for (const [outcome, reason] of [['stopped', 'offline'], ['failed', null]]) {
+    const w = setup();
+    const run = routine(w);
+    run(at('02T21:45'), 'nothing_new');
+    run(at('03T07:00'), outcome, reason);
+    assert.deepEqual(w.notified(), [], `${outcome} ${reason}`);
+  }
 });
 
-test('R39: within six hours of the last good run nothing is said; with no good run ever, the first record counts', async () => {
+test('R39: failures that go on for six hours from the first one are said once, as failing since it', () => {
   const w = setup();
-  previousRun(w, { lastGoodAt: hoursAgo(5) });
-  await land(w, ['--intraday', '--outcome', 'failed']);
+  const dir = w.env.BRAIN_KIT_STATE_DIR;
+  const run = routine(w);
+  run(at('02T21:45'), 'captured');
+  assert.equal(readIntradayRun(dir).badSince, null);
+  run(at('03T07:00'), 'failed');
+  assert.equal(readIntradayRun(dir).badSince, at('03T07:00').toISOString(), 'the first bad record starts the stretch');
+  run(at('03T12:45'), 'failed');
   assert.deepEqual(w.notified(), []);
-  const never = setup();
-  const first = hoursAgo(7);
-  previousRun(never, { lastGoodAt: null, firstAt: first });
-  await land(never, ['--intraday', '--outcome', 'failed']);
-  assert.deepEqual(never.notified(), [t('intraday.notify_silent', { since: shownInstant(first), outcome: 'failed' })]);
-  assert.equal(readIntradayRun(never.env.BRAIN_KIT_STATE_DIR).firstAt, first, 'the first record\'s time is carried');
+  run(at('03T13:00'), 'failed');
+  run(at('03T13:15'), 'failed');
+  assert.deepEqual(w.notified(), [failing(at('03T07:00'))], 'six hours of failures, said once');
+  assert.equal(readIntradayRun(dir).badSince, at('03T07:00').toISOString());
+  // A good run ends the stretch; the next one is said once more, from its own start.
+  run(at('03T13:30'), 'nothing_new');
+  run(at('03T14:00'), 'failed');
+  run(at('03T20:00'), 'failed');
+  assert.deepEqual(w.notified(), [failing(at('03T07:00')), failing(at('03T14:00'))]);
+});
+
+test('R39: partial ends a bad stretch, as a good run does, and keeps lastGoodAt', () => {
+  const w = setup();
+  const dir = w.env.BRAIN_KIT_STATE_DIR;
+  const run = routine(w);
+  run(at('02T21:45'), 'captured');
+  run(at('03T07:00'), 'failed');
+  run(at('03T08:00'), 'partial');
+  assert.equal(readIntradayRun(dir).badSince, null, 'partial captured meetings');
+  assert.equal(readIntradayRun(dir).lastGoodAt, at('02T21:45').toISOString());
+  run(at('03T13:30'), 'failed');
+  run(at('03T14:00'), 'failed');
+  assert.deepEqual(w.notified(), []);
+  assert.equal(readIntradayRun(dir).badSince, at('03T13:30').toISOString());
+});
+
+test('R39: offline, lock_held and the auto_merge_off brake neither start nor end a bad stretch, never sound the alarm, and the brake is said once', () => {
+  const w = setup();
+  const dir = w.env.BRAIN_KIT_STATE_DIR;
+  const run = routine(w);
+  // The brake for a whole day, with the next morning's offline run in between: said once, by its own notice.
+  for (const hm of ['07:00', '07:15', '13:00', '21:45']) run(at(`03T${hm}`), 'stopped', 'auto_merge_off');
+  run(at('04T07:00'), 'stopped', 'offline');
+  run(at('04T07:15'), 'stopped', 'auto_merge_off');
+  const brake = t('intraday.notify_stopped', { reason: 'auto_merge_off' });
+  assert.deepEqual(w.notified(), [brake]);
+  assert.equal(readIntradayRun(dir).badSince, null);
+  // A bad stretch with waits in it: they neither end it nor sound the alarm, six hours on or not.
+  run(at('04T08:00'), 'failed');
+  run(at('04T14:30'), 'stopped', 'offline');
+  run(at('04T14:45'), 'failed', 'lock_held');
+  assert.deepEqual(w.notified(), [brake]);
+  assert.equal(readIntradayRun(dir).badSince, at('04T08:00').toISOString());
+  // The brake inside a bad stretch: its own notice (a new condition), never the alarm, and the stretch goes on.
+  run(at('04T15:00'), 'stopped', 'auto_merge_off');
+  assert.deepEqual(w.notified(), [brake, brake]);
+  assert.equal(readIntradayRun(dir).badSince, at('04T08:00').toISOString());
+  // The next bad run that counts says it, from the first failure.
+  run(at('04T15:15'), 'failed');
+  assert.deepEqual(w.notified(), [brake, brake, failing(at('04T08:00'))]);
 });
 
 // M5: the lease goes before the record and its notices, so a notify program that hangs never keeps the daily round waiting.

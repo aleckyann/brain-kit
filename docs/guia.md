@@ -413,6 +413,13 @@ com o auto-merge desligado, cada execução para e avisa você uma vez), escreva
 cinco campos, como `*/15 7-21 * * *`) e `intraday.signature` no seu `brain-kit.config.json`
 (o `schedule install --job intraday` se recusa sem eles), rode o comando e crie no aplicativo a
 tarefa que ele imprime. Custa uma sessão a cada 15 minutos, do mesmo limite de uso da rodada.
+Se as execuções dela continuam falhando (uma sessão que falhou, um conector que falta, uma
+parada que precisa de você) por seis horas, contadas da primeira falha depois de uma execução
+que deu certo, ela avisa você uma vez; então, se a última execução da noite deu certo, uma
+falha na primeira execução da manhã nunca dispara o aviso. Uma execução que a rede ou outra
+execução do kit segurou, ou que o freio do auto-merge parou, não conta para nenhum lado e
+nunca dispara o aviso. O bloco `landed` do briefing diz quando a rotina está falhando, ou não
+roda, há mais de um dia.
 O [docs/scheduling.md](scheduling.md#auto-merge-the-kit-worktree-and-the-meeting-routine) tem
 as regras, as chaves e os resultados (está em inglês).
 
