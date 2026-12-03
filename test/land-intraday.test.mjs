@@ -1,0 +1,129 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { runLand } from '../src/commands/land.mjs';
+import { EXIT } from '../src/exit-codes.mjs';
+import { createTranslator } from '../src/lang.mjs';
+import { readLease, writeLease } from '../src/intraday/lease.mjs';
+import { readIntradayRun } from '../src/intraday/run-record.mjs';
+import { STATE_FILES } from '../src/state.mjs';
+import { makeProposeWorld } from './helpers/propose-world.mjs';
+
+const t = createTranslator('en');
+
+// The landing step is stubbed: what is tested is how `land --intraday` closes the run.
+function setup() {
+  const w = makeProposeWorld();
+  const notes = join(w.base, 'notes.txt');
+  const script = join(w.base, 'notify.sh');
+  writeFileSync(script, `#!/bin/sh\necho "$1" >> '${notes}'\n`);
+  chmodSync(script, 0o755);
+  mkdirSync(w.env.BRAIN_KIT_STATE_DIR, { recursive: true });
+  writeFileSync(join(w.env.BRAIN_KIT_STATE_DIR, 'machine.json'), JSON.stringify({ vault_id: 'v', canonical_path: w.vault, claude_bin: '/bin/true', model: null, paths: { watermark: 'w', last_run: 'l', log_dir: 'd' }, notify_command: [script] }));
+  w.notified = () => (existsSync(notes) ? readFileSync(notes, 'utf8').trim().split('\n') : []);
+  return w;
+}
+
+const rules = { config: { git: { auto_merge: true } }, problem: null };
+const queueResult = (over = {}) => ({ landed: [], kept: [], dropped: [], problem: null, ...over });
+
+async function land(w, args, { result = queueResult(), ...deps } = {}) {
+  let stderr = '';
+  const io = { stdout: { write: () => {} }, stderr: { write: (s) => { stderr += s; } } };
+  const code = await runLand(['--vault', w.vault, ...args], io, t, { env: w.env, cwd: w.vault, landingConfig: () => rules, landQueue: async () => result, ...deps });
+  return { code, stderr };
+}
+const stateFile = (w, name) => join(w.env.BRAIN_KIT_STATE_DIR, name);
+
+test('land --intraday writes last-run-intraday and removes the lease', async () => {
+  const w = setup();
+  assert.equal(writeLease(w.vault, { env: w.env }).ok, true);
+  const run = await land(w, ['--intraday', '--outcome', 'captured'], { result: queueResult({ landed: [{ number: 7, title: 'x', url: 'u' }] }) });
+  assert.equal(run.code, EXIT.OK, run.stderr);
+  const record = readIntradayRun(w.env.BRAIN_KIT_STATE_DIR);
+  assert.equal(record.outcome, 'captured');
+  assert.deepEqual(record.landed, [7]);
+  assert.deepEqual(record.queued, []);
+  assert.equal(record.lastGoodAt, record.at);
+  assert.equal(readLease(w.vault, { env: w.env }).state, 'absent');
+});
+
+test('connector_missing notifies once across two runs', async () => {
+  const w = setup();
+  await land(w, ['--intraday', '--outcome', 'connector_missing']);
+  await land(w, ['--intraday', '--outcome', 'connector_missing']);
+  assert.equal(w.notified().length, 1);
+  await land(w, ['--intraday', '--outcome', 'nothing_new']);
+  await land(w, ['--intraday', '--outcome', 'connector_missing']);
+  assert.equal(w.notified().length, 2);
+});
+
+test('kept entries notify only for a reason that is not a wait reason', async () => {
+  const w = setup();
+  await land(w, ['--intraday', '--outcome', 'captured'], { result: queueResult({ kept: [{ branch: 'a', reason: 'checks_pending' }] }) });
+  assert.equal(w.notified().length, 0);
+  assert.deepEqual(readIntradayRun(w.env.BRAIN_KIT_STATE_DIR).queued, ['a']);
+  await land(w, ['--intraday', '--outcome', 'captured'], { result: queueResult({ kept: [{ branch: 'b', reason: 'checks_failed' }] }) });
+  assert.equal(w.notified().length, 1);
+  assert.match(w.notified()[0], /b \(checks_failed\)/);
+});
+
+test('lastGoodAt is carried forward by a failed run and moved by nothing_new', async () => {
+  const w = setup();
+  const dir = w.env.BRAIN_KIT_STATE_DIR;
+  await land(w, ['--intraday', '--outcome', 'captured']);
+  const first = readIntradayRun(dir).lastGoodAt;
+  assert.ok(first);
+  await new Promise((r) => setTimeout(r, 15));
+  await land(w, ['--intraday', '--outcome', 'failed']);
+  assert.equal(readIntradayRun(dir).lastGoodAt, first);
+  assert.equal(readIntradayRun(dir).outcome, 'failed');
+  await new Promise((r) => setTimeout(r, 15));
+  await land(w, ['--intraday', '--outcome', 'nothing_new']);
+  const last = readIntradayRun(dir);
+  assert.notEqual(last.lastGoodAt, first);
+  assert.equal(last.lastGoodAt, last.at);
+});
+
+test('land --intraday never writes last-run.json, the watermark or incidents.jsonl', async () => {
+  const w = setup();
+  await land(w, ['--intraday', '--outcome', 'failed']);
+  for (const name of [STATE_FILES.LAST_RUN, STATE_FILES.WATERMARK, STATE_FILES.INCIDENTS]) assert.equal(existsSync(stateFile(w, name)), false, name);
+});
+
+test('an unknown outcome exits 2, and --intraday without an outcome too', async () => {
+  const w = setup();
+  assert.equal((await land(w, ['--intraday', '--outcome', 'bogus'])).code, EXIT.USAGE);
+  assert.equal((await land(w, ['--intraday'])).code, EXIT.USAGE);
+  assert.equal((await land(w, ['--outcome', 'captured'])).code, EXIT.USAGE);
+  assert.equal(existsSync(stateFile(w, STATE_FILES.LAST_RUN_INTRADAY)), false);
+});
+
+test('without --intraday no run record is written', async () => {
+  const w = setup();
+  await land(w, []);
+  assert.equal(existsSync(stateFile(w, STATE_FILES.LAST_RUN_INTRADAY)), false);
+});
+
+test('R22: the config fetch gets 15s per remote call and the queue the deadline minus the time spent', async () => {
+  const w = setup();
+  let clock = 1000;
+  let fetchTimeout;
+  let deadline;
+  await land(w, [], {
+    now: () => clock,
+    landingConfig: (root, o) => { fetchTimeout = o.timeout; clock += 30000; return rules; },
+    landQueue: async (root, o) => { deadline = o.deadlineMs; return queueResult(); },
+  });
+  assert.equal(fetchTimeout, 15000);
+  assert.equal(deadline, 70000);
+  // Small values: the budget never goes negative.
+  await land(w, [], {
+    now: () => clock, deadlineMs: 50, fetchTimeoutMs: 5,
+    landingConfig: (root, o) => { fetchTimeout = o.timeout; clock += 1000; return rules; },
+    landQueue: async (root, o) => { deadline = o.deadlineMs; return queueResult(); },
+  });
+  assert.equal(fetchTimeout, 5);
+  assert.equal(deadline, 0);
+});

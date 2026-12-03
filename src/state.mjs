@@ -44,6 +44,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 export const STATE_FILES = Object.freeze({
   WATERMARK: 'watermark.json',
   LAST_RUN: 'last-run.json',
+  LAST_RUN_INTRADAY: 'last-run-intraday.json',
   LOG_DIR: 'logs',
   QUESTIONS_LOG: 'questions.log',
   DIGEST_DIR: 'digests',

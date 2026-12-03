@@ -131,7 +131,7 @@
 // one gets, so a test can see that no kill timer is armed), for the tests.
 // Production passes nothing.
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, appendFileSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { notify } from '../notify.mjs';
 import { randomBytes } from 'node:crypto';
 import { homedir, constants as osConstants } from 'node:os';
 import { join, resolve, sep } from 'node:path';
@@ -194,7 +194,6 @@ const FALLBACK_BUDGET_USD = 5;
 const BUDGET_SETTING = `${CONFIG_FILENAME} curate.budget_usd`;
 const TURNS_SETTING = `${CONFIG_FILENAME} curate.max_turns`;
 const TIMEOUT_SETTING = `${CONFIG_FILENAME} curate.timeout_minutes`;
-const NOTIFY_TIMEOUT_MS = 30000;
 // The setting a vault adds allow rules with, as a person finds it.
 const ALLOWED_EXTRA_SETTING = `${CONFIG_FILENAME} curate.allowed_tools_extra`;
 // What the CLI says when the model's usage limit is spent (30/09/2026: "You've
@@ -2335,13 +2334,6 @@ function recordIncident(run, stateDir, log) {
   }
 }
 
-function notify(machine, env, log, text) {
-  if (!Array.isArray(machine?.notify_command) || machine.notify_command.length === 0) return;
-  const [program, ...args] = machine.notify_command;
-  const notified = spawnSync(expandHome(program, env), [...args, text], { env, stdio: 'ignore', timeout: NOTIFY_TIMEOUT_MS });
-  if (notified.error || notified.status !== 0) log('notify_failed', { status: notified.status, error: notified.error ? notified.error.code : null });
-}
-
 // `notices` are the round's other notifications (a best-effort connector
 // source whose state changed, a pull request kept in the landing queue),
 // sent whatever the exit, one each. `previous` is the last round's record:
@@ -2379,10 +2371,10 @@ function finishRound({ run, io, log, stateDir, machine, env, started, lock, writ
   // person must act on, once per change (ruling R19).
   const acting = run.reasonCode === 'landing_pending' ? actionKey(run.landing.start) : null;
   const quiet = acting !== null && (acting === '' || acting === lastActionKey(previous));
-  if (exit !== EXIT.OK && !quiet) notify(machine, env, log, run.reason ?? String(exit));
+  if (exit !== EXIT.OK && !quiet) notify({ machine, env, text: run.reason ?? String(exit), log });
   for (const text of notices) {
     log('notify_state', { text });
-    notify(machine, env, log, text);
+    notify({ machine, env, text, log });
   }
   return exit;
 }

@@ -10,7 +10,7 @@ import { defaultBranch, defaultBranchUpstream, fetch, runGit } from '../git.mjs'
 // { config, problem }: a valid configuration and null, or null and why there
 // is none (no_default_branch, fetch_failed, config_missing, config_unreadable,
 // config_invalid). The tip is the one land.mjs diffs against.
-export function landingConfig(root, { env = process.env } = {}) {
+export function landingConfig(root, { env = process.env, timeout } = {}) {
   const none = (problem) => ({ config: null, problem });
   const found = defaultBranch(root, { env });
   if (found === null || found.bare === null) return none('no_default_branch');
@@ -18,7 +18,7 @@ export function landingConfig(root, { env = process.env } = {}) {
   if (upstream.local) return none('no_default_branch');
   let fetched;
   try {
-    fetched = fetch(root, upstream.remote, { branch: found.bare, env });
+    fetched = fetch(root, upstream.remote, { branch: found.bare, env, timeout });
   } catch {
     return none('fetch_failed');
   }
