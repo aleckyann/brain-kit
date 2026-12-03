@@ -25,6 +25,7 @@ import { dirname, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { BRIEFING_TASK_PREFIX, briefingTask, briefingTaskFile, briefingTaskId, readBriefingTask } from '../src/commands/schedule.mjs';
 import { BRIEFING_TASK_PREFIX as DEFINED_PREFIX } from '../src/briefing/task-id.mjs';
+import { intradayTaskId } from '../src/intraday/task-id.mjs';
 import { startsWithSignature } from '../src/sources/transcripts-claude-code.mjs';
 import { createTranslator } from '../src/lang.mjs';
 import { KIT_ROOT } from '../src/version.mjs';
@@ -375,6 +376,29 @@ test('the briefing of another vault on the same machine is dropped by the task\'
   assert.equal(other.includes(world.config.briefing.signature), false);
   assert.equal(other.includes(world.config.curate.signature), false);
   sessionWithFirstMessage(world, 'other-vault.jsonl', other);
+  const human = sessionWithFirstMessage(world, 'ana.jsonl', 'Ana asks about the budget');
+  const plan = world.collect();
+  assert.deepEqual(paths(plan), [human]);
+  assert.equal(plan.dropped.selfTrace, 1);
+});
+
+for (const lang of ['en', 'pt-BR']) {
+  test(`${lang}: a session whose first user line is the intraday signature is not read`, () => {
+    const world = makeWorld({ lang, extraSignatures: [] });
+    const signature = world.config.intraday.signature;
+    assert.notEqual(signature.trim(), '');
+    sessionWithFirstMessage(world, 'meetings.jsonl', `${signature}\n${COMMAND}`);
+    const human = sessionWithFirstMessage(world, 'ana.jsonl', 'Ana asks about the budget');
+    const plan = world.collect();
+    assert.deepEqual(paths(plan), [human]);
+    assert.equal(plan.dropped.selfTrace, 1);
+  });
+}
+
+test('a scheduled-task envelope naming an intraday task id is not read, with its signature unknown here', () => {
+  const world = makeWorld({ extraSignatures: [] });
+  const other = envelope({ name: intradayTaskId('other-vault-9f8e7d6c'), prompt: 'Meetings of the other vault\nRun them.' });
+  sessionWithFirstMessage(world, 'meetings.jsonl', other);
   const human = sessionWithFirstMessage(world, 'ana.jsonl', 'Ana asks about the budget');
   const plan = world.collect();
   assert.deepEqual(paths(plan), [human]);
