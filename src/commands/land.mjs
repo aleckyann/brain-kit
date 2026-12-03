@@ -2,11 +2,13 @@
 import { existsSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { EXIT } from '../exit-codes.mjs';
-import { CONFIG_FILENAME, loadConfig } from '../config.mjs';
+import { CONFIG_FILENAME } from '../config.mjs';
 import { findVaultRoot } from '../vault.mjs';
 import { acquireLock } from '../guards/lock.mjs';
 import { GuardError } from '../guards/location.mjs';
+import { landingConfig } from '../landing/config.mjs';
 import { landQueue } from '../landing/land.mjs';
+import { readQueue } from '../landing/queue.mjs';
 
 export async function runLand(argv, io, t, deps = {}) {
   const env = deps.env ?? process.env;
@@ -28,11 +30,6 @@ export async function runLand(argv, io, t, deps = {}) {
     io.stderr.write(`${t('land.no_vault', { dir: startDir, config: CONFIG_FILENAME, index: 'index.md' })}\n`);
     return EXIT.USAGE;
   }
-  const config = loadConfig(root);
-  if (config.git?.auto_merge !== true) {
-    io.stdout.write(`${t('land.disabled')}\n`);
-    return EXIT.OK;
-  }
   let lock;
   try {
     lock = acquireLock(root, { command: 'land', env });
@@ -44,9 +41,25 @@ export async function runLand(argv, io, t, deps = {}) {
     throw error;
   }
   try {
-    const { landed, kept, dropped, problem } = await landQueue(root, {
-      config, env, now: deps.now, sleep: deps.sleep, pollMs: deps.pollMs, maxWaitMs: deps.maxWaitMs, ghTimeoutMs: deps.ghTimeoutMs, deadlineMs: deps.deadlineMs,
-    });
+    // The rules are the default branch's, fetched now; the checkout's copy does not count (ruling R20).
+    const rules = landingConfig(root, { env });
+    if (rules.problem === null && rules.config.git?.auto_merge !== true) {
+      io.stdout.write(`${t('land.disabled')}\n`);
+      return EXIT.OK;
+    }
+    let result;
+    if (rules.problem === null) {
+      result = await landQueue(root, {
+        config: rules.config, env, now: deps.now, sleep: deps.sleep, pollMs: deps.pollMs, maxWaitMs: deps.maxWaitMs, ghTimeoutMs: deps.ghTimeoutMs, deadlineMs: deps.deadlineMs,
+      });
+    } else {
+      // No rules, no merge: what is queued stays, each entry saying why.
+      io.stderr.write(`${t('land.no_rules', { problem: rules.problem })}\n`);
+      const queue = readQueue(root, env);
+      const unreadable = queue.state === 'invalid' || queue.state === 'unreadable';
+      result = { landed: [], dropped: [], kept: queue.entries.map((e) => ({ branch: e.branch, reason: rules.problem })), problem: unreadable ? 'queue_unreadable' : null };
+    }
+    const { landed, kept, dropped, problem } = result;
     if (problem !== null) {
       io.stderr.write(`${t('land.queue_unreadable')}\n`);
       return EXIT.FAILURE;

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checksState, landingVerdict, pathAllowed } from '../src/landing/verdict.mjs';
+import { checksState, landingVerdict, pathAllowed, WAIT_REASONS } from '../src/landing/verdict.mjs';
 
 const COMMIT = 'a'.repeat(40);
 const entry = { branch: 'b', commit: COMMIT, at: '2026-12-02T00:00:00.000Z', opened: true };
@@ -27,6 +27,14 @@ test('each reason maps to its action: only MERGED and CLOSED drop', () => {
   assert.deepEqual(verdict({ statusCheckRollup: [{ status: 'IN_PROGRESS', conclusion: '' }] }), { action: 'wait', reason: 'checks_pending' });
   assert.deepEqual(verdict({ statusCheckRollup: [] }), { action: 'wait', reason: 'checks_missing' });
   assert.deepEqual(verdict({ statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'FAILURE' }] }), keep('checks_failed'));
+});
+
+test('WAIT_REASONS holds every reason a verdict waits on, the deadline\'s, and no reason a verdict keeps for', () => {
+  const waits = [verdict({ mergeable: 'UNKNOWN' }), verdict({ statusCheckRollup: [{ status: 'IN_PROGRESS', conclusion: '' }] }), verdict({ statusCheckRollup: [] })];
+  for (const v of waits) assert.ok(v.action === 'wait' && WAIT_REASONS.includes(v.reason), v.reason);
+  const kept = [verdict({ mergeable: 'CONFLICTING' }), verdict({ statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'FAILURE' }] }), verdict({ headRefOid: 'b'.repeat(40) }), verdict({}, { paths: ['scripts/x.md'] })];
+  for (const v of kept) assert.ok(v.action === 'keep' && !WAIT_REASONS.includes(v.reason), v.reason);
+  assert.ok(WAIT_REASONS.includes('deadline'), 'an entry the run\'s deadline did not reach waits too');
 });
 
 test('zero files keeps as no_files', () => {

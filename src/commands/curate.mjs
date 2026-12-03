@@ -161,8 +161,10 @@ import { parseRoundRecord, roundRecordPath } from './propose.mjs';
 import { proposedMatch, restoreMatching } from '../guards/proposed.mjs';
 import { promptOutsideVault, renderCuratePrompt } from './prompt.mjs';
 import { privacyLine } from '../privacy-policy.mjs';
+import { landingConfig } from '../landing/config.mjs';
 import { landQueue } from '../landing/land.mjs';
 import { readQueue } from '../landing/queue.mjs';
+import { WAIT_REASONS } from '../landing/verdict.mjs';
 import { LEASE_TTL_MS, readLease } from '../intraday/lease.mjs';
 
 const ROOT_INDEX = 'index.md';
@@ -960,23 +962,32 @@ export function knownStates(previous) {
 
 // ---------------------------------------------------------------- landing
 
-// One pass of the landing step (spec part C), never thrown: what last-run
-// keeps of it, and what the queue still holds afterwards as `branch
-// (reason)`, read from the file again so a queue that cannot be read counts
-// as held, never as empty (fail-closed).
-async function landingPass(root, config, env, landingDeps, log) {
-  let result;
-  try {
-    result = await landQueue(root, { config, env, ...landingDeps });
-  } catch (error) {
-    log('landing_failed', { detail: error instanceof Error ? error.message : String(error) });
-    result = { landed: [], kept: [], dropped: [], problem: 'landing_failed' };
-  }
+// What the queue holds now, each entry as `branch (reason)`: its reason from
+// `why`, else `fallback`. A queue that cannot be read counts as held, never as
+// empty (fail-closed).
+function heldOf(root, env, why = new Map(), fallback = 'not_landed') {
   const queue = readQueue(root, env);
-  const why = new Map(result.kept.map((k) => [k.branch, k.reason]));
-  const held = queue.state === 'invalid' || queue.state === 'unreadable'
-    ? [`${queue.file} (queue_unreadable)`]
-    : queue.entries.map((e) => `${e.branch} (${why.get(e.branch) ?? 'not_landed'})`).sort();
+  if (queue.state === 'invalid' || queue.state === 'unreadable') return [`${queue.file} (queue_unreadable)`];
+  return queue.entries.map((e) => `${e.branch} (${why.get(e.branch) ?? fallback})`).sort();
+}
+
+// One pass of the landing step (spec part C), never thrown: what last-run
+// keeps of it, and what the queue still holds afterwards. `rules` is
+// landingConfig's answer (ruling R20): without a configuration nothing
+// merges, and every queued entry is held with the reason there is none. A
+// landQueue that throws (a signal ending its wait included, ruling R21) holds
+// the queue as `landing_failed`.
+async function landingPass(root, rules, env, options, log) {
+  let result = { landed: [], kept: [], dropped: [], problem: rules.problem };
+  if (rules.problem === null) {
+    try {
+      result = await landQueue(root, { config: rules.config, env, ...options });
+    } catch (error) {
+      log('landing_failed', { detail: error instanceof Error ? error.message : String(error) });
+      result = { landed: [], kept: [], dropped: [], problem: 'landing_failed' };
+    }
+  }
+  const held = heldOf(root, env, new Map(result.kept.map((k) => [k.branch, k.reason])), result.problem ?? 'not_landed');
   return { summary: { landed: result.landed.map((r) => r.number), kept: result.kept, dropped: result.dropped, problem: result.problem }, held };
 }
 
@@ -985,15 +996,12 @@ function landingPendingReason(t, held) {
   return t('curate.reason.landing_pending', { branches: held });
 }
 
-// The reasons the next run clears by trying again (ruling R19): a pull
-// request kept for one of them is never notified, at the start or the end.
-const WAIT_REASONS = new Set(['checks_pending', 'checks_missing', 'mergeable_unknown', 'deadline']);
-
 // What a person must act on after one landing pass, as one comparable value
-// ('' when nothing): the pass's own problem (a queue that cannot be read or
-// landed), and each pull request kept for a reason that is not a wait.
+// ('' when nothing): the pass's own problem (no rules, a queue that cannot be
+// read or landed), and each pull request kept for a reason that is not a wait
+// (WAIT_REASONS, ruling R19).
 function actionKey(pass) {
-  const kept = (Array.isArray(pass?.kept) ? pass.kept : []).filter((k) => !WAIT_REASONS.has(k?.reason)).map((k) => `${k?.branch} ${k?.reason}`).sort();
+  const kept = (Array.isArray(pass?.kept) ? pass.kept : []).filter((k) => !WAIT_REASONS.includes(k?.reason)).map((k) => `${k?.branch} ${k?.reason}`).sort();
   return (typeof pass?.problem === 'string' ? [pass.problem, ...kept] : kept).join('\n');
 }
 
@@ -1146,6 +1154,9 @@ export async function runCurate(argv, io, t, deps = {}) {
     interrupted = signal;
     controller.abort(signal);
   };
+  // A landing's wait for checks ends with a signal (ruling R21): its sleep
+  // rejects, so landQueue stops and the queue counts as held.
+  const landingOptions = { sleep: (ms) => delay(ms, undefined, { signal: controller.signal }), ...deps.landingDeps };
 
   const fail = (exit, code, reason) => {
     run.exit = exit;
@@ -1312,31 +1323,30 @@ export async function runCurate(argv, io, t, deps = {}) {
     }
 
     // 4c. The landing queue (spec part C), before sync, so the round syncs
-    // onto what it merged. The configuration is the working tree's, unsynced;
-    // one that cannot be loaded skips this, and step 6 says why. Whatever is
-    // still queued afterwards stops the round before its model: a record
-    // waiting to land is never captured twice. --check lands nothing and
-    // asks gh nothing (ruling R18): it says what the queue holds.
+    // onto what it merged. Its rules are the default branch's tip, fetched
+    // now, never the checkout's (ruling R20). Without valid rules nothing
+    // merges, but a queue holding anything still stops the round; with
+    // auto-merge off at the tip the queue is no concern of the round's.
+    // Whatever is still queued after a landing stops the round before its
+    // model: a record waiting to land is never captured twice. --check lands
+    // nothing and asks gh nothing (ruling R18): it says what the queue holds.
     onStep('landing');
-    let local = null;
-    try {
-      local = loadConfig(root);
-    } catch {
-      // step 6 says why, from the synced configuration
-    }
-    if (local?.git?.auto_merge === true && parsed.check) {
+    const rules = landingConfig(root, { env });
+    const lands = rules.problem !== null || rules.config.git?.auto_merge === true;
+    if (rules.config?.git?.auto_merge !== true) log('landing_skipped', { problem: rules.problem ?? 'auto_merge_off' });
+    if (lands && parsed.check) {
       const queue = readQueue(root, env);
       const branches = queue.entries.map((e) => e.branch);
       io.stdout.write(`${t('curate.check_queue', { state: queue.state, count: branches.length, branches: branches.length > 0 ? branches : '-' })}\n`);
-    } else if (local?.git?.auto_merge === true) {
-      const { summary, held } = await landingPass(root, local, env, deps.landingDeps, log);
+    } else if (lands) {
+      const { summary, held } = await landingPass(root, rules, env, landingOptions, log);
       run.landing.start = summary;
       log('landing', summary);
-      if (held.length > 0) {
-        const lang = SUPPORTED_LANGS.includes(local.lang) ? local.lang : 'en';
-        return fail(EXIT.TEMPFAIL, 'landing_pending', landingPendingReason(createTranslator(lang), held));
-      }
       if (interrupted) return fail(EXIT.FAILURE, 'interrupted', t('curate.interrupted', { signal: interrupted }));
+      if (held.length > 0) {
+        const tl = SUPPORTED_LANGS.includes(rules.config?.lang) ? createTranslator(rules.config.lang) : t;
+        return fail(EXIT.TEMPFAIL, 'landing_pending', landingPendingReason(tl, held));
+      }
     }
 
     // 5. Sync, under the lock this round holds.
@@ -1416,6 +1426,19 @@ export async function runCurate(argv, io, t, deps = {}) {
     // 25/09/2026); buildArgv would throw on it anyway.
     const unscoped = unscopedRules(config.curate?.allowed_tools_extra ?? []);
     if (unscoped.length > 0) return fail(EXIT.USAGE, 'config_invalid', t('curate.allowed_unscoped', { rules: unscoped.join(', '), setting: ALLOWED_EXTRA_SETTING }));
+    // The belt of ruling R20: the synced configuration lands, but step 4c did
+    // not (auto-merge was turned on in between): whatever is queued still
+    // stops the round before its model. An unreadable queue is a person's to
+    // fix and is recorded as the pass's problem (notified, ruling R19); a
+    // readable one is the next round's to land.
+    if (!parsed.check && run.landing.start === null && config.git?.auto_merge === true) {
+      const queue = readQueue(root, env);
+      const unreadable = queue.state === 'invalid' || queue.state === 'unreadable';
+      if (unreadable || queue.entries.length > 0) {
+        run.landing.start = { landed: [], kept: [], dropped: [], problem: unreadable ? 'queue_unreadable' : null };
+        return fail(EXIT.TEMPFAIL, 'landing_pending', t('curate.reason.landing_pending', { branches: heldOf(root, env) }));
+      }
+    }
     const tz = config.vault?.timezone;
     const { active, off, required, unknownRequired, unknownBestEffort } = sourcesOf(config);
 
@@ -2009,15 +2032,20 @@ export async function runCurate(argv, io, t, deps = {}) {
     run.leftovers = dirtyPaths(root, { env });
 
     // 15b. The queue again, the round's own pull request included, now that
-    // the model is done. What stays queued for a reason a person must act on
-    // is a notice, once per change (ruling R19); a wait is retried by the next
-    // run unsaid. It never changes the exit (the next round's step 4c stops on it).
+    // the model is done, under the tip's rules as fetched now (ruling R20) and
+    // never after a signal (ruling R21: the round ends, the next run lands it).
+    // What stays queued for a reason a person must act on is a notice, once
+    // per change (ruling R19); a wait is retried by the next run unsaid. It
+    // never changes the exit (the next round's step 4c stops on it).
     onStep('land');
-    if (config.git?.auto_merge === true) {
-      const { summary } = await landingPass(root, config, env, deps.landingDeps, log);
+    const closing = interrupted ? null : landingConfig(root, { env });
+    if (closing?.config?.git?.auto_merge !== true) {
+      log('land_skipped', { problem: interrupted ? 'interrupted' : closing.problem ?? 'auto_merge_off' });
+    } else {
+      const { summary } = await landingPass(root, closing, env, landingOptions, log);
       run.landing.end = summary;
       log('land', summary);
-      const acting = summary.kept.filter((k) => !WAIT_REASONS.has(k.reason));
+      const acting = summary.kept.filter((k) => !WAIT_REASONS.includes(k.reason));
       if (actionKey({ kept: acting }) !== lastActionKey(previousRun)) {
         for (const k of acting) notices.push(t('curate.notice_landing_kept', { branch: k.branch, reason: k.reason }));
       }

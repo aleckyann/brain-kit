@@ -8,6 +8,11 @@ const SUCCESS = new Set(['SUCCESS']);
 const NEUTRAL = new Set(['NEUTRAL', 'SKIPPED']);
 const INSTRUCTION_FILES = new Set(['claude.md', 'claude.local.md', 'agents.md', 'gemini.md']);
 
+// The reasons a pull request is kept only until the next run tries again: the
+// three a verdict waits on, and `deadline`, land.mjs's own for an entry its
+// deadline did not reach. Nobody is told about these (ruling R19).
+export const WAIT_REASONS = Object.freeze(['mergeable_unknown', 'checks_pending', 'checks_missing', 'deadline']);
+
 // GitHub reports paths with `/`, case-sensitive; compared exactly, never normalized.
 // A folder entry ends in `/`, a file entry is the exact path.
 export function pathAllowed(path, autoMergePaths) {

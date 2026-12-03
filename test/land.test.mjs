@@ -15,6 +15,7 @@ import { makeProposeWorld } from './helpers/propose-world.mjs';
 const t = createTranslator('en');
 const BR = 'bot/x';
 const AT = '2026-12-02T00:00:00.000Z';
+const GITHUB_URL = 'https://github.com/ana/vault.git';
 
 // A commit on top of the vault's main, made on a side branch so the tree and HEAD stay as they were.
 function commitOnBranch(vault, { add = {}, remove = [], links = {} }, name = 'side') {
@@ -59,7 +60,9 @@ function world({ autoMerge = true, ci = 'github-actions', add = { 'notes/a.md': 
   }
   git(w.vault, ['pull', '-q']);
   const commit = commitOnBranch(w.vault, { add, remove, links });
-  git(w.vault, ['config', 'remote.origin.url', 'https://github.com/ana/vault.git']);
+  // gh is told a GitHub repository; git still fetches from and pushes to the bare remote.
+  git(w.vault, ['config', 'remote.origin.url', GITHUB_URL]);
+  git(w.vault, ['config', `url.${w.remote}.insteadOf`, GITHUB_URL]);
   w.dir = sub ? join(w.vault, 'sub') : w.vault;
   const file = join(w.dir, 'brain-kit.config.json');
   const config = JSON.parse(readFileSync(file, 'utf8'));
@@ -67,6 +70,9 @@ function world({ autoMerge = true, ci = 'github-actions', add = { 'notes/a.md': 
   config.git.auto_merge_paths = ['notes/'];
   if (ci === undefined) delete config.git.ci; else config.git.ci = ci;
   writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
+  // land reads its rules from the default branch's tip (ruling R20), so they are published there.
+  git(w.vault, ['commit', '-q', '-am', 'landing rules']);
+  git(w.vault, ['push', '-q', 'origin', 'main']);
   w.commit = commit;
   w.config = config;
   assert.equal(enqueue(w.dir, { branch: BR, commit, at: AT, opened: true }, { env: w.env }).ok, true);
@@ -338,13 +344,32 @@ test('with no default branch at all, every entry is kept as no_default_branch an
   assert.equal(run.code, EXIT.DEGRADED, run.stderr);
   assert.match(run.stderr, /no_default_branch/);
   assert.equal(w.ghCalls().length, 0);
+  // landQueue's own guard, for a caller that hands it a configuration.
+  assert.deepEqual((await landQueue(w.dir, { config: w.config, env: w.env })).kept, [{ branch: BR, reason: 'no_default_branch' }]);
 });
 
 test('a local branch is never the diff base: without the remote tracking ref the entry is kept as no_default_branch', async () => {
   const w = world();
   git(w.vault, ['update-ref', '-d', 'refs/remotes/origin/main']);
-  const run = await land(w, ok(w, (c) => [green(c)]));
-  assert.equal(run.code, EXIT.DEGRADED, run.stderr);
-  assert.match(run.stderr, /no_default_branch/);
+  // landQueue directly: land itself fetches the tracking ref back before it lands (ruling R20).
+  const out = await landQueue(w.dir, { config: w.config, env: { ...w.env, FAKE_GH_LAND: writeLand(w.base, ok(w, (c) => [green(c)])) } });
+  assert.deepEqual(out.kept, [{ branch: BR, reason: 'no_default_branch' }]);
   assert.equal(calls(w, 'merge').length, 0);
+});
+
+// Ruling R20: the rules are the default branch's, as fetched now; what the checkout says does not count.
+test('land takes its rules from the default branch\'s tip, never from the checkout', async () => {
+  const checkout = (w, autoMerge) => writeFileSync(join(w.dir, 'brain-kit.config.json'), `${JSON.stringify({ ...w.config, git: { ...w.config.git, auto_merge: autoMerge } }, null, 2)}\n`);
+  const on = world();
+  checkout(on, false);
+  let run = await land(on, ok(on, (c) => [green(c), merged(c)]));
+  assert.equal(run.code, EXIT.OK, run.stderr);
+  assert.equal(calls(on, 'merge').length, 1, 'the tip lands, whatever the checkout says');
+  const off = world({ autoMerge: false });
+  checkout(off, true);
+  run = await land(off, ok(off, (c) => [green(c), merged(c)]));
+  assert.equal(run.code, EXIT.OK, run.stderr);
+  assert.equal(run.stdout.trim(), t('land.disabled'));
+  assert.equal(off.ghCalls().length, 0, 'the tip says off: gh is never asked');
+  assert.equal(queued(off).length, 1);
 });

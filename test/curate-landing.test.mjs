@@ -9,7 +9,7 @@
 // can hand the round its waits and watch its steps.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runCurate } from '../src/commands/curate.mjs';
 import { acquireLock } from '../src/guards/lock.mjs';
@@ -26,19 +26,39 @@ const MERGE = { status: 0, stderr: '' };
 const merged = (commit) => green(commit, { state: 'MERGED', mergeable: 'UNKNOWN' });
 const red = (commit) => green(commit, { statusCheckRollup: [{ __typename: 'CheckRun', name: 'validate', status: 'COMPLETED', conclusion: 'FAILURE' }] });
 
+// `steps` is every step the round reached, in order (the landing step
+// fetches too, so FETCH_HEAD no longer tells whether sync ran).
 async function curateInProcess(w, deps = {}, args = []) {
   assert.equal(w.machine.claude_bin, FAKE, 'this test must run the fake claude, never the real one');
   const out = [];
   const err = [];
+  const steps = [];
   const io = { stdout: { write: (s) => out.push(s) }, stderr: { write: (s) => err.push(s) } };
-  const status = await runCurate(args, io, t, { env: w.env, cwd: w.vault, networkIntervalMs: 10, ...deps });
-  return { status, stdout: out.join(''), stderr: err.join('') };
+  const onStep = (step) => { steps.push(step); deps.onStep?.(step); };
+  const status = await runCurate(args, io, t, { env: w.env, cwd: w.vault, networkIntervalMs: 10, ...deps, onStep });
+  return { status, stdout: out.join(''), stderr: err.join(''), steps };
 }
 
 const ghVerb = (w, verb) => w.ghCalls().filter((call) => call.args[0] === 'pr' && call.args[1] === verb);
+// The landing step's own views: the only ones asking for the checks.
+const landViews = (w) => ghVerb(w, 'view').filter((call) => call.args.join(' ').includes('statusCheckRollup'));
 const modelRan = (w) => existsSync(w.files.stdinFile);
-const synced = (w) => existsSync(join(w.vault, '.git', 'FETCH_HEAD'));
 const queued = (w) => readQueue(w.vault, w.env);
+// The default branch moves on without the vault: a configuration edit
+// published from the other clone, which the vault has not fetched.
+function publishConfig(w, edit) {
+  git(w.elsewhere, ['pull', '-q', 'origin', 'main']);
+  const file = join(w.elsewhere, 'brain-kit.config.json');
+  const config = JSON.parse(readFileSync(file, 'utf8'));
+  edit(config);
+  writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
+  git(w.elsewhere, ['commit', '-q', '-am', 'configuration changed on the default branch']);
+  git(w.elsewhere, ['push', '-q', 'origin', 'main']);
+}
+// The round's own signal handler, as a forwarded signal reaches it. SIGALRM,
+// because nothing else in a test process listens to it: node:test's children
+// write a diagnostic report, environment included, on SIGUSR2.
+const signalRound = () => process.emit('SIGALRM', 'SIGALRM');
 // A landing that gives up on a wait at once, so a slow CI costs no time.
 const NO_WAIT = { landingDeps: { now: () => 0, sleep: async () => {}, maxWaitMs: 0 } };
 const slow = (commit) => green(commit, { statusCheckRollup: [{ __typename: 'CheckRun', name: 'validate', status: 'IN_PROGRESS', conclusion: '' }] });
@@ -78,7 +98,7 @@ test('a queue still holding a pull request stops the round before the model, exi
   assert.match(last.reason, /bot\/red \(checks_failed\)/);
   assert.deepEqual(last.landing.start.kept, [{ branch: 'bot/red', reason: 'checks_failed' }]);
   assert.equal(modelRan(w), false, 'no model');
-  assert.equal(synced(w), false, 'no sync');
+  assert.equal(r.steps.includes('sync'), false, 'no sync');
   assert.equal(ghVerb(w, 'merge').length, 0);
   assert.equal(w.watermark(), null);
   assert.equal(queued(w).entries.length, 1);
@@ -281,7 +301,108 @@ test('an unreadable queue stops the round with landing_pending', async () => {
   assert.match(last.reason, /queue_unreadable/);
   assert.equal(last.landing.start.problem, 'queue_unreadable');
   assert.equal(modelRan(w), false);
-  assert.equal(synced(w), false);
+  assert.equal(r.steps.includes('sync'), false);
   assert.deepEqual(w.ghCalls(), []);
   assert.deepEqual(w.notifications().map((call) => call.at(-1)), [last.reason], 'a person must act on it');
+});
+
+// Ruling R20: the landing rules come from the default branch's fetched tip, never from the checkout.
+
+test('auto-merge turned on at the tip lands the queue though the checkout still has it off', async () => {
+  const w = makeCurateWorld({ autoMerge: true, config: (c) => { c.git.auto_merge = false; } });
+  publishConfig(w, (c) => { c.git.auto_merge = true; });
+  const commit = w.queuePr('bot/queued');
+  w.landSpec({ 'bot/queued': { views: [green(commit), merged(commit)], merge: MERGE } });
+  const r = await curateInProcess(w);
+  assert.equal(r.status, EXIT.OK, r.stderr);
+  assert.equal(ghVerb(w, 'merge').length, 1);
+  assert.deepEqual(w.lastRun().landing.start.landed, [7]);
+  assert.equal(queued(w).entries.length, 0);
+  assert.ok(modelRan(w));
+});
+
+test('auto-merge turned off at the tip merges nothing though the checkout still has it on', async () => {
+  const w = makeCurateWorld({ autoMerge: true });
+  publishConfig(w, (c) => { c.git.auto_merge = false; });
+  const commit = w.queuePr('bot/queued');
+  w.landSpec({ 'bot/queued': { views: [green(commit), merged(commit)], merge: MERGE } });
+  const r = await curateInProcess(w);
+  assert.equal(r.status, EXIT.OK, r.stderr);
+  assert.deepEqual(w.ghCalls(), [], 'no landing view, no merge');
+  assert.equal(queued(w).entries.length, 1);
+  assert.deepEqual(w.lastRun().landing, { start: null, end: null });
+  assert.match(w.logText(), /landing_skipped/);
+  assert.ok(modelRan(w));
+});
+
+test('a configuration the tip cannot give merges nothing, and a queue holding anything stops the round before the model', async () => {
+  const w = makeCurateWorld({ autoMerge: true });
+  publishConfig(w, (c) => { c.git.auto_merge = 'yes'; });
+  const commit = w.queuePr('bot/queued');
+  w.landSpec({ 'bot/queued': { views: [green(commit), merged(commit)], merge: MERGE } });
+  const r = await curateInProcess(w);
+  assert.equal(r.status, EXIT.TEMPFAIL, r.stderr);
+  const last = w.lastRun();
+  assert.equal(last.reasonCode, 'landing_pending');
+  assert.match(last.reason, /bot\/queued \(config_invalid\)/);
+  assert.deepEqual(w.ghCalls(), []);
+  assert.equal(modelRan(w), false);
+  assert.equal(r.steps.includes('sync'), false);
+  assert.equal(w.notifications().length, 1);
+});
+
+test('auto-merge turned on between the landing step and sync still stops the round on its queue', async () => {
+  const w = makeCurateWorld({ autoMerge: true, config: (c) => { c.git.auto_merge = false; } });
+  w.queuePr('bot/queued');
+  const r = await curateInProcess(w, { onStep: (step) => { if (step === 'sync') publishConfig(w, (c) => { c.git.auto_merge = true; }); } });
+  assert.equal(r.status, EXIT.TEMPFAIL, r.stderr);
+  const last = w.lastRun();
+  assert.equal(last.reasonCode, 'landing_pending');
+  assert.match(w.logText(), /landing_skipped.*auto_merge_off/, 'the landing step found auto-merge off');
+  assert.deepEqual(last.landing.start, { landed: [], kept: [], dropped: [], problem: null });
+  assert.match(last.reason, /bot\/queued/);
+  assert.equal(modelRan(w), false);
+  assert.deepEqual(w.ghCalls(), []);
+  assert.deepEqual(w.notifications(), [], 'the next round lands it: nothing for a person to do');
+});
+
+// Ruling R21: a signal ends a landing's wait, and the closing landing never starts after one.
+
+test('a signal during the starting landing\'s wait for checks exits as interrupted, promptly', async () => {
+  const w = makeCurateWorld({ autoMerge: true });
+  const commit = w.queuePr('bot/slow');
+  w.landSpec({ 'bot/slow': { views: [slow(commit)], merge: MERGE } });
+  // The signal comes once the landing has asked gh and is waiting on the checks.
+  const watch = setInterval(() => { if (landViews(w).length > 0) { clearInterval(watch); signalRound(); } }, 10);
+  const started = Date.now();
+  const r = await curateInProcess(w, { landingDeps: { pollMs: 50, maxWaitMs: 20000 } });
+  clearInterval(watch);
+  assert.equal(r.status, EXIT.FAILURE, r.stderr);
+  const last = w.lastRun();
+  assert.equal(last.reasonCode, 'interrupted');
+  assert.equal(last.landing.start.problem, 'landing_failed');
+  assert.ok(Date.now() - started < 10000, 'the signal ended the wait');
+  assert.equal(modelRan(w), false);
+  assert.equal(queued(w).entries.length, 1);
+});
+
+test('a signal after the model\'s propose skips the closing landing and exits promptly', async () => {
+  const w = makeCurateWorld({ autoMerge: true });
+  proposing(w);
+  const answer = answerOwn(w, (c) => [slow(c)]);
+  const started = Date.now();
+  const r = await curateInProcess(w, {
+    landingDeps: { pollMs: 50, maxWaitMs: 20000 },
+    onStep: (step) => {
+      if (step === 'evidence') signalRound();
+      answer(step);
+    },
+  });
+  assert.equal(r.status, EXIT.FAILURE, r.stderr);
+  const last = w.lastRun();
+  assert.equal(last.reasonCode, 'interrupted');
+  assert.equal(last.landing.end, null, 'no landing after the signal');
+  assert.deepEqual(landViews(w), []);
+  assert.ok(Date.now() - started < 10000);
+  assert.equal(queued(w).entries.length, 1, 'the next run lands it');
 });
