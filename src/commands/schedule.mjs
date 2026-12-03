@@ -1,11 +1,12 @@
 // The `schedule` command: installs, removes or reports the scheduler entry
 // that runs `brain-kit curate` for one vault.
 //
-//   brain-kit schedule install|uninstall|status [dir] [--job curate|briefing] [--platform systemd|launchd|cron|taskscheduler] [--dry]
+//   brain-kit schedule install|uninstall|status [dir] [--job curate|briefing|intraday] [--platform systemd|launchd|cron|taskscheduler] [--dry]
 //
 // `--job briefing` (phase 4, task 4, ruling R-T11) is the morning
-// briefing's task in the Claude desktop application instead: see the
-// section at the end of this file. `--job curate` is the default.
+// briefing's task in the Claude desktop application instead, and `--job
+// intraday` the meeting routine's: see the section at the end of this file.
+// `--job curate` is the default.
 //
 // One entry per vault, named by what it does and whose it is,
 // `brain-kit-curate-<vault_id>`, never by the time it runs
@@ -93,15 +94,16 @@ import { expandHome, findExecutable, resolveClaude, shownInstant } from '../doct
 import { bashQuoted, kitCommand } from '../curate/tools.mjs';
 import { briefingSetting } from '../briefing/blocks.mjs';
 import { BRIEFING_TASK_PREFIX } from '../briefing/task-id.mjs';
+import { intradayTaskId } from '../intraday/task-id.mjs';
 import { createTranslator, resolveLang, SUPPORTED_LANGS } from '../lang.mjs';
 import { signatureProblem, signatureProblems, startsWithSignature } from '../sources/transcripts-claude-code.mjs';
 import { currentUserSid, envValue, pathEntries, slashed, windowsPowerShellEnv } from '../platform.mjs';
 
 const ROOT_INDEX = 'index.md';
 const ACTIONS = Object.freeze(['install', 'uninstall', 'status']);
-// What an entry runs: the scheduled curator (the default), or the morning
-// briefing's task in the desktop application.
-export const JOBS = Object.freeze(['curate', 'briefing']);
+// What an entry runs: the scheduled curator (the default), or a task in the
+// desktop application, the morning briefing's or the meeting routine's.
+export const JOBS = Object.freeze(['curate', 'briefing', 'intraday']);
 export const PLATFORMS = Object.freeze(['systemd', 'launchd', 'cron', 'taskscheduler']);
 // The one platform of Windows, and the only one there.
 const WINDOWS_PLATFORM = 'taskscheduler';
@@ -176,11 +178,11 @@ function parseArgs(argv) {
     else return { error: 'argument', arg };
   }
   if (result.dry && result.action === 'status') return { error: 'argument', arg: '--dry' };
-  // The briefing's task lives in the desktop application, not in a
-  // scheduler this command writes: no platform to choose.
-  if (result.job === 'briefing' && result.platform !== null) return { error: 'argument', arg: '--platform' };
-  // --dry is accepted for the briefing too (the usage line lists it): the job
-  // writes nothing anyway, and briefingJob says so.
+  // A desktop task lives in the desktop application, not in a scheduler
+  // this command writes: no platform to choose.
+  if (Object.hasOwn(DESKTOP_JOBS, result.job) && result.platform !== null) return { error: 'argument', arg: '--platform' };
+  // --dry is accepted for a desktop task too (the usage line lists it): the
+  // job writes nothing anyway, and desktopJob says so.
   return result;
 }
 
@@ -467,8 +469,8 @@ export function runScheduleSync(argv, io, t, deps = {}) {
     complain(t('schedule.moved', { recorded: machine.canonical_path, root }));
     return EXIT.USAGE;
   }
-  if (parsed.job === 'briefing') {
-    return briefingJob({ action: parsed.action, dry: parsed.dry, root, config, machine, env, t, say, complain, now: deps.now ?? new Date(), localZone: deps.localZone });
+  if (Object.hasOwn(DESKTOP_JOBS, parsed.job)) {
+    return desktopJob(parsed.job, { action: parsed.action, dry: parsed.dry, root, config, machine, env, t, say, complain, now: deps.now ?? new Date(), localZone: deps.localZone });
   }
 
   const node = deps.node ?? process.execPath;
@@ -1038,7 +1040,8 @@ function taskSchedulerState(context, rendered) {
   return { state: 'active' };
 }
 
-// --- the morning briefing's desktop task (phase 4, task 4) -------------------
+// --- the desktop tasks: the morning briefing's (phase 4, task 4) and the ----
+// --- meeting routine's (spec part A) ------------------------------------------
 //
 // The briefing asks the person questions, so it runs in a session of their
 // own, started by a scheduled task of the Claude desktop application
@@ -1062,6 +1065,17 @@ function taskSchedulerState(context, rendered) {
 // that moves the plugin's cache leaves it pointing at nothing: `status
 // --job briefing` and doctor's `briefing` check read the task back and say
 // so, with the fix (install again and update the task).
+//
+// The meeting routine (`--job intraday`) is a task of the same kind, since
+// only a session of the desktop application reads Claude Meetings (spec fact
+// F1): the same two lines with the routine's own signature
+// (intraday.signature, which the curator drops its sessions by, as it does
+// any session of a task whose id has the prefix in ../intraday/task-id.mjs)
+// and `prompt intraday`, on the cron in intraday.schedule; `status --job
+// intraday` and doctor's `intraday` check read it back. One implementation
+// serves both jobs: what differs is in DESKTOP_JOBS and in the sentences that
+// name the job (`schedule.<job>_*`); the ones that name none are the
+// briefing's keys, shared.
 
 // The prefix is defined in ../briefing/task-id.mjs, which the transcripts
 // source's self-trace filter imports too; it is re-exported from here so
@@ -1071,8 +1085,21 @@ export { BRIEFING_TASK_PREFIX };
 const CRON_FIELDS = /^\S+(\s+\S+){4}$/;
 // A kit path kitCommand() quotes as it is, so none of these may be in it.
 const KIT_UNSAFE = /["\\$`]/;
-// The command line of the task's second line, as the kit writes it.
-const BRIEFING_COMMAND = /node "((?:[^"\\]|\\.)*)" prompt briefing --vault "((?:[^"\\]|\\.)*)"/;
+
+// The command line of a task's second line, as the kit writes it for `job`.
+function taskCommand(job) {
+  return new RegExp(String.raw`node "((?:[^"\\]|\\.)*)" prompt ${job} --vault "((?:[^"\\]|\\.)*)"`);
+}
+
+// What the desktop jobs differ in: the task's id, and where enabled,
+// schedule and signature are read.
+const DESKTOP_JOBS = Object.freeze({
+  briefing: { taskId: briefingTaskId, setting: briefingSetting },
+  // The configuration's own values, never a pack's default: the transcripts
+  // source reads intraday.signature that way (signaturesOf), and prompt
+  // intraday reads intraday.enabled that way.
+  intraday: { taskId: intradayTaskId, setting: (config, key) => config?.intraday?.[key] ?? null },
+});
 
 export function briefingTaskId(vaultId) {
   return `${BRIEFING_TASK_PREFIX}${vaultId}`;
@@ -1095,18 +1122,19 @@ function vaultLang(config, env) {
   return SUPPORTED_LANGS.includes(config?.lang) ? config.lang : resolveLang(env);
 }
 
-// What to register for the vault at `root` (its real path), or { problem }
-// naming why it cannot be registered: the task's id, title, cron,
-// description and two-line prompt, the title, description and second line
-// in the vault's own language.
-export function briefingTask({ root, config, vaultId, env = process.env, platform = process.platform }) {
-  const signature = briefingSetting(config, 'signature');
+// What to register for `job` (a DESKTOP_JOBS key) of the vault at `root`
+// (its real path), or { problem } naming why it cannot be registered: the
+// task's id, title, cron, description and two-line prompt, the title,
+// description and second line in the vault's own language.
+export function desktopTask(job, { root, config, vaultId, env = process.env, platform = process.platform }) {
+  const { taskId, setting } = DESKTOP_JOBS[job];
+  const signature = setting(config, 'signature');
   if (signatureProblem(signature) !== null) {
-    return { problem: { key: 'schedule.bad_signature', params: { key: 'briefing.signature', value: JSON.stringify(signature), file: CONFIG_FILENAME } } };
+    return { problem: { key: 'schedule.bad_signature', params: { key: `${job}.signature`, value: JSON.stringify(signature), file: CONFIG_FILENAME } } };
   }
-  const cron = briefingSetting(config, 'schedule');
+  const cron = setting(config, 'schedule');
   if (typeof cron !== 'string' || !CRON_FIELDS.test(cron.trim())) {
-    return { problem: { key: 'schedule.briefing_bad_cron', params: { value: JSON.stringify(cron), file: CONFIG_FILENAME } } };
+    return { problem: { key: `schedule.${job}_bad_cron`, params: { value: JSON.stringify(cron), file: CONFIG_FILENAME } } };
   }
   const kit = kitCommand(platform);
   if (KIT_UNSAFE.test(kit.slice(1, -1)) || hasControl(kit)) {
@@ -1116,17 +1144,21 @@ export function briefingTask({ root, config, vaultId, env = process.env, platfor
   const vt = createTranslator(vaultLang(config, env));
   // On Windows both paths are spelt with slashes (src/platform.mjs,
   // slashed): the line runs in Git Bash, and reads back with realpath.
-  const command = `node ${kit} prompt briefing --vault ${bashQuoted(slashed(root, platform))}`;
+  const command = `node ${kit} prompt ${job} --vault ${bashQuoted(slashed(root, platform))}`;
   const title = typeof config?.vault?.title === 'string' && config.vault.title.trim() !== '' ? config.vault.title.trim() : basename(root);
   return {
-    taskId: briefingTaskId(vaultId),
-    title: vt('schedule.briefing_title', { title }),
+    taskId: taskId(vaultId),
+    title: vt(`schedule.${job}_title`, { title }),
     cronExpression: cron.trim().split(/\s+/).join(' '),
-    description: vt('schedule.briefing_description', { vault: root }),
+    description: vt(`schedule.${job}_description`, { vault: root }),
     prompt: `${signature}\n${vt('schedule.briefing_run_line', { command })}`,
     signature,
     command,
   };
+}
+
+export function briefingTask(options) {
+  return desktopTask('briefing', options);
 }
 
 function samePath(a, b) {
@@ -1158,13 +1190,13 @@ function kitVersionAt(kit) {
   }
 }
 
-// The registered task, read back: { state, signed, taskId, file, ... }
+// The registered task of `job`, read back: { state, signed, taskId, file, ... }
 // where state is 'absent', 'unreadable' (detail), 'bad_signature' (the
 // configured signature itself is refused by signatureProblem: problem),
 // 'unsigned' (its prompt does not start with the signature: the signature
 // no longer marks its sessions, which the curator then skips only by the
 // task's name in the application's envelope), 'no_command' (no line runs the kit's
-// briefing), 'kit_missing' (kit: the path its line names, which no longer
+// `prompt <job>`), 'kit_missing' (kit: the path its line names, which no longer
 // exists), 'vault_differs' (vault: the vault its line names), 'kit_other'
 // (kit and current: it runs an existing kit that is not this one, with
 // version and currentVersion) or 'ok' (kit). `signed` is the transcripts
@@ -1175,8 +1207,9 @@ function kitVersionAt(kit) {
 // name while the application wraps its prompt, and `signed` stays false
 // without the signature, which is what keeps working if the envelope
 // changes. 'ok' and 'kit_other' are the task working.
-export function readBriefingTask({ root, config, vaultId, env = process.env, currentKit = kitCommand().slice(1, -1) }) {
-  const taskId = briefingTaskId(vaultId);
+export function readDesktopTask(job, { root, config, vaultId, env = process.env, currentKit = kitCommand().slice(1, -1) }) {
+  const { taskId: idOf, setting } = DESKTOP_JOBS[job];
+  const taskId = idOf(vaultId);
   const file = briefingTaskFile(env, taskId);
   let text;
   try {
@@ -1185,7 +1218,7 @@ export function readBriefingTask({ root, config, vaultId, env = process.env, cur
     if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return { state: 'absent', taskId, file };
     return { state: 'unreadable', taskId, file, detail: error.code ?? error.message };
   }
-  const signature = briefingSetting(config, 'signature');
+  const signature = setting(config, 'signature');
   const prompt = taskPrompt(text);
   const signed = startsWithSignature(prompt, [signature]);
   const problem = signatureProblem(signature);
@@ -1193,7 +1226,7 @@ export function readBriefingTask({ root, config, vaultId, env = process.env, cur
   if (!signed) return { state: 'unsigned', signed, taskId, file, signature };
   // Only the prompt: a field of the frontmatter the application writes is
   // never the command.
-  const match = BRIEFING_COMMAND.exec(prompt);
+  const match = taskCommand(job).exec(prompt);
   if (match === null) return { state: 'no_command', signed, taskId, file };
   const kit = bashUnquoted(match[1]);
   const vault = bashUnquoted(match[2]);
@@ -1205,56 +1238,61 @@ export function readBriefingTask({ root, config, vaultId, env = process.env, cur
   return { state: 'ok', signed, taskId, file, kit };
 }
 
-function briefingJob({ action, dry, root, config, machine, env, t, say, complain, now, localZone }) {
-  const enabled = briefingSetting(config, 'enabled') === true;
+export function readBriefingTask(options) {
+  return readDesktopTask('briefing', options);
+}
+
+function desktopJob(job, { action, dry, root, config, machine, env, t, say, complain, now, localZone }) {
+  const { taskId: idOf, setting } = DESKTOP_JOBS[job];
+  const enabled = setting(config, 'enabled') === true;
   const vaultId = machine.vault_id;
   // Nothing here writes anything, so there is nothing for --dry to hold
   // back: it is said once, on stderr, and the run is the normal run (its
   // output on stdout and its exit code are unchanged). status takes no --dry.
-  if (dry) complain(t('schedule.briefing_dry_note'));
+  if (dry) complain(t(`schedule.${job}_dry_note`));
   if (action === 'uninstall') {
-    const taskId = briefingTaskId(vaultId);
+    const taskId = idOf(vaultId);
     say(t('schedule.briefing_uninstall', { taskId, file: briefingTaskFile(env, taskId) }));
     return EXIT.DEGRADED;
   }
   if (action === 'status') {
-    const found = readBriefingTask({ root, config, vaultId, env });
+    const found = readDesktopTask(job, { root, config, vaultId, env });
     const { taskId, file } = found;
     if (!enabled) {
       if (found.state === 'absent') {
-        say(t('schedule.briefing_status_disabled', { file: CONFIG_FILENAME }));
+        say(t(`schedule.${job}_status_disabled`, { file: CONFIG_FILENAME }));
         return EXIT.OK;
       }
-      say(t('schedule.briefing_status_disabled_registered', { taskId, file, config: CONFIG_FILENAME }));
+      say(t(`schedule.${job}_status_disabled_registered`, { taskId, file, config: CONFIG_FILENAME }));
       return EXIT.FAILURE;
     }
-    const again = 'brain-kit schedule install --job briefing';
-    const signature = briefingSetting(config, 'signature');
+    const again = `brain-kit schedule install --job ${job}`;
+    const signature = setting(config, 'signature');
     if (signatureProblem(signature) !== null) {
-      say(t('schedule.bad_signature', { key: 'briefing.signature', value: JSON.stringify(signature), file: CONFIG_FILENAME }));
+      say(t('schedule.bad_signature', { key: `${job}.signature`, value: JSON.stringify(signature), file: CONFIG_FILENAME }));
       return EXIT.FAILURE;
     }
     switch (found.state) {
-      case 'absent': say(t('schedule.briefing_status_absent', { taskId, file, command: again })); break;
-      case 'unreadable': say(t('schedule.briefing_status_unreadable', { taskId, file, detail: found.detail })); break;
-      case 'unsigned': say(t('schedule.briefing_status_unsigned', { taskId, file, signature: found.signature, command: again })); break;
-      case 'no_command': say(t('schedule.briefing_status_no_command', { taskId, file, command: again })); break;
-      case 'kit_missing': say(t('schedule.briefing_status_kit_missing', { taskId, kit: found.kit, command: again })); break;
-      case 'vault_differs': say(t('schedule.briefing_status_vault_differs', { taskId, vault: found.vault, root, command: again })); break;
+      case 'absent': say(t(`schedule.${job}_status_absent`, { taskId, file, command: again })); break;
+      case 'unreadable': say(t(`schedule.${job}_status_unreadable`, { taskId, file, detail: found.detail })); break;
+      case 'unsigned': say(t(`schedule.${job}_status_unsigned`, { taskId, file, signature: found.signature, command: again })); break;
+      case 'no_command': say(t(`schedule.${job}_status_no_command`, { taskId, file, command: again })); break;
+      case 'kit_missing': say(t(`schedule.${job}_status_kit_missing`, { taskId, kit: found.kit, command: again })); break;
+      case 'vault_differs': say(t(`schedule.${job}_status_vault_differs`, { taskId, vault: found.vault, root, command: again })); break;
       // A task that works, with the kit of another install: said, never a
       // failure (doctor run from a clone differs from the plugin's cache).
-      case 'kit_other': say(t('schedule.briefing_status_kit_other', { taskId, kit: found.kit, version: found.version, current: found.current, currentVersion: found.currentVersion, command: again })); break;
-      case 'ok': say(t('schedule.briefing_status_ok', { taskId, file, kit: found.kit })); break;
-      default: throw new Error(`unknown briefing task state ${found.state}`);
+      case 'kit_other': say(t(`schedule.${job}_status_kit_other`, { taskId, kit: found.kit, version: found.version, current: found.current, currentVersion: found.currentVersion, command: again })); break;
+      case 'ok': say(t(`schedule.${job}_status_ok`, { taskId, file, kit: found.kit })); break;
+      default: throw new Error(`unknown ${job} task state ${found.state}`);
     }
     return found.state === 'ok' || found.state === 'kit_other' ? EXIT.OK : EXIT.FAILURE;
   }
   // install
   if (!enabled) {
-    complain(t('schedule.briefing_disabled', { file: CONFIG_FILENAME }));
+    complain(t(`schedule.${job}_disabled`, { file: CONFIG_FILENAME }));
     return EXIT.USAGE;
   }
-  const task = briefingTask({ root, config, vaultId, env });
+  const task = desktopTask(job, { root, config, vaultId, env });
   if (task.problem) {
     complain(t(task.problem.key, task.problem.params));
     return EXIT.USAGE;
@@ -1262,7 +1300,7 @@ function briefingJob({ action, dry, root, config, machine, env, t, say, complain
   const zone = localZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   const timezone = config.vault?.timezone;
   if (isValidTimeZone(zone) && isValidTimeZone(timezone) && !sameClock(zone, timezone, now)) {
-    complain(t('schedule.briefing_timezone_differs', { local: zone, vault: timezone }));
+    complain(t(`schedule.${job}_timezone_differs`, { local: zone, vault: timezone }));
   }
   say(t('schedule.briefing_register', { taskId: task.taskId }));
   // The field names are the application tool's own parameters, never

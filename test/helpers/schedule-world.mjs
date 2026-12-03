@@ -9,6 +9,7 @@
 // The vault sits under a directory with a space and an accented letter
 // ("Área de trabalho"), because that is the path a real person has and the
 // one quoting has to survive.
+import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, realpathSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createTranslator } from '../../src/lang.mjs';
@@ -192,6 +193,37 @@ export function systemdWords(value, { exec }) {
     }
     return out;
   });
+}
+
+// The world's vault configuration, changed by `mutate` and written back.
+export function setConfig(world, mutate) {
+  const file = join(world.vault, 'brain-kit.config.json');
+  const config = JSON.parse(readFileSync(file, 'utf8'));
+  mutate(config);
+  writeFileSync(file, JSON.stringify(config, null, 2));
+  return config;
+}
+
+// What `install --job briefing|intraday` prints on stdout, taken apart: the
+// explanation, the four fields, the line that announces the prompt, and
+// the prompt's two lines.
+export function registration(stdout) {
+  const lines = stdout.replace(/\n$/, '').split('\n');
+  assert.equal(lines.length, 8, stdout);
+  const field = (line, name) => {
+    assert.ok(line.startsWith(`${name}: `), `${name}: ${line}`);
+    return line.slice(name.length + 2);
+  };
+  return {
+    explanation: lines[0],
+    taskId: field(lines[1], 'taskId'),
+    title: field(lines[2], 'title'),
+    cronExpression: field(lines[3], 'cronExpression'),
+    description: field(lines[4], 'description'),
+    follows: lines[5],
+    prompt: lines.slice(6).join('\n'),
+    promptLines: lines.slice(6),
+  };
 }
 
 // The files a `--dry` run prints: each "--- <path>" header, followed by the

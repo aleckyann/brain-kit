@@ -70,13 +70,16 @@ import { addDays, daysBetween, localDay, readWatermark, WatermarkError } from '.
 // module uses the other's exports while it loads, only inside functions,
 // so either may be imported first (test/doctor.test.mjs loads each
 // on its own in a fresh process to hold that).
-import { installedRoundPath, pathSeparator, readBriefingTask, roundCommands, roundPath, runScheduleSync } from '../commands/schedule.mjs';
+import { installedRoundPath, pathSeparator, readDesktopTask, roundCommands, roundPath, runScheduleSync } from '../commands/schedule.mjs';
 // The briefing's own modules, asked the same questions `prompt briefing`
 // asks: its reading of briefing.blocks and of the question queue.
 import { blockProblemLine, briefingSetting, validateBriefingBlocks } from '../briefing/blocks.mjs';
 import { queueFile, readQueue } from '../briefing/questions.mjs';
-import { ALL_PROJECTS, VAULT_PROJECT, allProjects, exclusionPatterns, projectEntryKind, resolveIncludeProjects, signatureProblems, vaultProjectName, waitingProjectName } from '../sources/transcripts-claude-code.mjs';
+import { ALL_PROJECTS, VAULT_PROJECT, allProjects, exclusionPatterns, projectEntryKind, resolveIncludeProjects, signatureProblem, signatureProblems, vaultProjectName, waitingProjectName } from '../sources/transcripts-claude-code.mjs';
 import { authorizationWhy, calendarsListedTwice } from '../sources/calendar-google.mjs';
+// The meeting routine's run record, read the way `prompt intraday` reads it.
+import { readIntradayRun } from '../intraday/run-record.mjs';
+import { kitWorktreePath } from '../worktree.mjs';
 // The same kind of cycle with curate.mjs, which imports expandHome from
 // here: the connectors check asks the round's own choice of launch mode
 // (chooseMode) and its own reading of a source that is off, so doctor and
@@ -1814,7 +1817,11 @@ function connectorsPlan(ctx) {
     .map((item) => SOURCES[item]);
   const on = listed.filter((source) => configuredSafe(source, config));
   const connectorDenies = [...new Set(on.flatMap((source) => source.toolRules(config).deny))];
-  const choice = on.length === 0 ? null : chooseMode({ config, root: ctx.root, env: ctx.env, readFiles: digestRoots(ctx), candidates: on, connectorDenies });
+  // Ruling R24: the user rules are mirrored against the folder the round's
+  // model runs in, which with curate.worktree is the kit's worktree (its path
+  // only: doctor prepares nothing).
+  const root = config.curate?.worktree === true ? kitWorktreePath(ctx.root, 'curate', ctx.env) : ctx.root;
+  const choice = on.length === 0 ? null : chooseMode({ config, root, env: ctx.env, readFiles: digestRoots(ctx), candidates: on, connectorDenies });
   return { config, required, listed, on, choice };
 }
 
@@ -2044,8 +2051,8 @@ export async function probeConnectors(ctx, { prompt }) {
 // there but unsigned, pointing at a kit that is gone, or at another vault
 // is a failure: it runs every morning and either fails or leaves the curator
 // to tell the briefing's own sessions apart without the signature (by the
-// task's name in the application's envelope, which may change).
-const SCHEDULE_BRIEFING_COMMAND = 'brain-kit schedule install --job briefing';
+// task's name in the application's envelope, which may change). The meeting
+// routine's task (check `intraday`, below) is judged the same way.
 
 // A translator that makes a message instead of a sentence, so a problem
 // the briefing's own module phrases (blockProblemLine) reaches the report
@@ -2054,25 +2061,33 @@ function asMessage(messageKey, params = {}) {
   return { messageKey, params };
 }
 
-function briefingTaskResult(id, found, root) {
+// The vault id a desktop task is named by: machine.json's, else the one its path gives.
+function taskVaultId(ctx, root) {
+  const machineId = machineObject(ctx)?.vault_id;
+  return typeof machineId === 'string' && machineId !== '' ? machineId : vaultIdFor(root);
+}
+
+// The task of desktop `job` (briefing or intraday), as read back, in one
+// result of check `id`.
+function desktopTaskResult(job, id, found, root) {
   const { taskId, file } = found;
-  const command = SCHEDULE_BRIEFING_COMMAND;
+  const command = `brain-kit schedule install --job ${job}`;
   switch (found.state) {
-    case 'absent': return { id, status: 'warn', messageKey: 'doctor.briefing.task_absent', params: { taskId, command } };
-    case 'unreadable': return { id, status: 'fail', messageKey: 'doctor.briefing.task_unreadable', params: { taskId, file, detail: found.detail } };
-    case 'unsigned': return { id, status: 'fail', messageKey: 'doctor.briefing.task_unsigned', params: { taskId, file, signature: found.signature, command } };
-    case 'no_command': return { id, status: 'fail', messageKey: 'doctor.briefing.task_no_command', params: { taskId, file, command } };
-    case 'kit_missing': return { id, status: 'fail', messageKey: 'doctor.briefing.task_kit_missing', params: { taskId, kit: found.kit, command } };
-    case 'vault_differs': return { id, status: 'fail', messageKey: 'doctor.briefing.task_vault_differs', params: { taskId, vault: found.vault, root, command } };
+    case 'absent': return { id, status: 'warn', messageKey: `doctor.${job}.task_absent`, params: { taskId, command } };
+    case 'unreadable': return { id, status: 'fail', messageKey: `doctor.${job}.task_unreadable`, params: { taskId, file, detail: found.detail } };
+    case 'unsigned': return { id, status: 'fail', messageKey: `doctor.${job}.task_unsigned`, params: { taskId, file, signature: found.signature, command } };
+    case 'no_command': return { id, status: 'fail', messageKey: `doctor.${job}.task_no_command`, params: { taskId, file, command } };
+    case 'kit_missing': return { id, status: 'fail', messageKey: `doctor.${job}.task_kit_missing`, params: { taskId, kit: found.kit, command } };
+    case 'vault_differs': return { id, status: 'fail', messageKey: `doctor.${job}.task_vault_differs`, params: { taskId, vault: found.vault, root, command } };
     case 'kit_other': return {
-      id, status: 'warn', messageKey: 'doctor.briefing.task_kit_other',
+      id, status: 'warn', messageKey: `doctor.${job}.task_kit_other`,
       params: { taskId, kit: found.kit, version: found.version, current: found.current, currentVersion: found.currentVersion, command },
     };
-    // The configured signature itself is refused, which briefingCheck has
+    // The configured signature itself is refused, which the check has
     // already reported as a failure naming its key.
     case 'bad_signature': return null;
-    case 'ok': return { id, status: 'ok', messageKey: 'doctor.briefing.ok', params: { taskId, kit: found.kit } };
-    default: throw new Error(`unknown briefing task state ${found.state}`);
+    case 'ok': return { id, status: 'ok', messageKey: `doctor.${job}.ok`, params: { taskId, kit: found.kit } };
+    default: throw new Error(`unknown ${job} task state ${found.state}`);
   }
 }
 
@@ -2086,9 +2101,7 @@ function briefingCheck(ctx) {
     return { id, status: 'warn', messageKey: 'doctor.briefing.config_unknown', params: { file: ctx.configFile } };
   }
   const root = ctx.realRoot();
-  const machineId = machineObject(ctx)?.vault_id;
-  const vaultId = typeof machineId === 'string' && machineId !== '' ? machineId : vaultIdFor(root);
-  const task = readBriefingTask({ root, config, vaultId, env: ctx.env });
+  const task = readDesktopTask('briefing', { root, config, vaultId: taskVaultId(ctx, root), env: ctx.env });
   // Ruling R-T12: a signature the transcripts source cannot match reliably
   // lets the kit's own sessions reach the curator, whatever else is right.
   const results = signatureProblems(config).map((entry) => ({
@@ -2112,8 +2125,52 @@ function briefingCheck(ctx) {
   } catch (error) {
     results.push({ id, status: 'fail', messageKey: 'doctor.briefing.queue_unreadable', params: { file, detail: error.code ?? firstLine(error.message) } });
   }
-  const taskResult = briefingTaskResult(id, task, root);
+  const taskResult = desktopTaskResult('briefing', id, task, root);
   if (taskResult !== null) results.push(taskResult);
+  return results;
+}
+
+// --- the meeting routine (spec part A) ---------------------------------------
+//
+// Its desktop task, judged as the briefing's is, and its last run as
+// last-run-intraday.json records it (src/intraday/run-record.mjs). A run that
+// read through its window (captured, nothing_new) or was cut short by
+// max_meetings with the rest left for the next (partial, ruling R31) is ok;
+// any other outcome is a warning that names it and its reason, beside the
+// last good run, where the next window starts.
+const INTRADAY_RUN_OK = Object.freeze(['captured', 'nothing_new', 'partial']);
+
+function intradayCheck(ctx) {
+  const id = 'intraday';
+  let config;
+  try {
+    config = loadConfig(ctx.root);
+  } catch (error) {
+    if (!(error instanceof ConfigError)) throw error;
+    return { id, status: 'warn', messageKey: 'doctor.briefing.config_unknown', params: { file: ctx.configFile } };
+  }
+  const root = ctx.realRoot();
+  const task = readDesktopTask('intraday', { root, config, vaultId: taskVaultId(ctx, root), env: ctx.env });
+  if (config.intraday?.enabled !== true) {
+    if (task.state === 'absent') return { id, status: 'ok', messageKey: 'doctor.intraday.disabled', params: { file: ctx.configFile } };
+    return { id, status: 'warn', messageKey: 'doctor.intraday.disabled_registered', params: { taskId: task.taskId, file: task.file, config: ctx.configFile } };
+  }
+  // Read as the transcripts source reads it: the configuration's own value.
+  const signature = config.intraday.signature ?? null;
+  const results = signatureProblem(signature) === null ? [] : [{
+    id, status: 'fail', messageKey: 'doctor.briefing.bad_signature', params: { key: 'intraday.signature', value: JSON.stringify(signature), file: ctx.configFile },
+  }];
+  const taskResult = desktopTaskResult('intraday', id, task, root);
+  if (taskResult !== null) results.push(taskResult);
+  const run = readIntradayRun(ctx.stateDir);
+  if (run === null) {
+    results.push({ id, status: 'warn', messageKey: 'doctor.intraday.run_none', params: { file: join(ctx.stateDir, STATE_FILES.LAST_RUN_INTRADAY) } });
+  } else {
+    results.push({
+      id, status: INTRADAY_RUN_OK.includes(run.outcome) ? 'ok' : 'warn', messageKey: 'doctor.intraday.run',
+      params: { at: shownInstant(run.at), outcome: run.outcome ?? '-', reason: run.reason ?? '-', good: shownInstant(run.lastGoodAt) },
+    });
+  }
   return results;
 }
 
@@ -2151,6 +2208,7 @@ export const CHECKS = new Map([
   ['schedule', scheduleCheck],
   ['notify', notifyCheck],
   ['briefing', briefingCheck],
+  ['intraday', intradayCheck],
 ]);
 
 export const CHECK_IDS = Object.freeze([...CHECKS.keys()]);

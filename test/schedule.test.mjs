@@ -15,7 +15,7 @@ import { bashQuoted, kitCommand, kitCommandIn } from '../src/curate/tools.mjs';
 import { createTranslator } from '../src/lang.mjs';
 import { INSIDE, PROJECT, assistant, makeWorld as makeTranscriptsWorld, paths, user } from './helpers/transcripts-world.mjs';
 import {
-  ACCENTED, VAULT_ID, cronCommand, dryFiles, makeScheduleWorld, systemdWords, unitValues, xmlText,
+  ACCENTED, VAULT_ID, cronCommand, dryFiles, makeScheduleWorld, registration, setConfig, systemdWords, unitValues, xmlText,
 } from './helpers/schedule-world.mjs';
 
 const KIT_BIN = join(KIT_ROOT, 'bin', 'brain-kit.mjs');
@@ -576,38 +576,8 @@ test('status compares with the PATH recorded in the installed unit: run from a s
 
 const BRIEFING_TASK_ID = `brain-kit-briefing-${VAULT_ID}`;
 
-function setConfig(world, mutate) {
-  const file = join(world.vault, 'brain-kit.config.json');
-  const config = JSON.parse(readFileSync(file, 'utf8'));
-  mutate(config);
-  writeFileSync(file, JSON.stringify(config, null, 2));
-  return config;
-}
-
 function configOf(world) {
   return JSON.parse(readFileSync(join(world.vault, 'brain-kit.config.json'), 'utf8'));
-}
-
-// What `install --job briefing` prints on stdout, taken apart: the
-// explanation, the four fields, the line that announces the prompt, and
-// the prompt's two lines.
-function registration(stdout) {
-  const lines = stdout.replace(/\n$/, '').split('\n');
-  assert.equal(lines.length, 8, stdout);
-  const field = (line, name) => {
-    assert.ok(line.startsWith(`${name}: `), `${name}: ${line}`);
-    return line.slice(name.length + 2);
-  };
-  return {
-    explanation: lines[0],
-    taskId: field(lines[1], 'taskId'),
-    title: field(lines[2], 'title'),
-    cronExpression: field(lines[3], 'cronExpression'),
-    description: field(lines[4], 'description'),
-    follows: lines[5],
-    prompt: lines.slice(6).join('\n'),
-    promptLines: lines.slice(6),
-  };
 }
 
 // The task file as the desktop application would keep it, with a
@@ -726,13 +696,16 @@ test('install --job briefing warns on stderr when the machine\'s clock and the v
   assert.equal(registration(r.stdout).taskId, BRIEFING_TASK_ID);
 });
 
-test('--job takes curate or briefing; --platform means nothing for the briefing, and --dry is a status-only refusal', async () => {
+test('--job takes curate, briefing or intraday; --platform means nothing for a desktop task, and --dry is a status-only refusal', async () => {
   const world = makeScheduleWorld();
   const usage = world.t('schedule.usage');
   const cases = [
-    [['install', '--job', 'nightly'], `${world.t('schedule.bad_job', { job: 'nightly', jobs: 'curate, briefing' })}\n${usage}\n`],
-    [['install', '--job'], `${world.t('schedule.job_needs_value', { jobs: 'curate, briefing' })}\n${usage}\n`],
+    [['install', '--job', 'nightly'], `${world.t('schedule.bad_job', { job: 'nightly', jobs: 'curate, briefing, intraday' })}\n${usage}\n`],
+    [['install', '--job'], `${world.t('schedule.job_needs_value', { jobs: 'curate, briefing, intraday' })}\n${usage}\n`],
     [['status', '--job', 'briefing', '--platform', 'cron'], `${world.t('schedule.bad_argument', { arg: '--platform' })}\n${usage}\n`],
+    [['status', '--job', 'intraday', '--platform', 'cron'], `${world.t('schedule.bad_argument', { arg: '--platform' })}\n${usage}\n`],
+    // An unknown job with a platform is still the unknown job.
+    [['status', '--job', 'nightly', '--platform', 'cron'], `${world.t('schedule.bad_job', { job: 'nightly', jobs: 'curate, briefing, intraday' })}\n${usage}\n`],
     [['status', '--job', 'briefing', '--dry'], `${world.t('schedule.bad_argument', { arg: '--dry' })}\n${usage}\n`],
   ];
   for (const [argv, stderr] of cases) {
