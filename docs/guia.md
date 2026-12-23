@@ -1,7 +1,8 @@
 # brain-kit: o guia completo
 
-O brain-kit mantém um segundo cérebro em markdown puro (arquivos de texto), no Open Knowledge
-Format (OKF) v0.2: um agente de IA o lê por um índice e o alimenta todo dia a partir do seu
+O brain-kit mantém um segundo cérebro em markdown puro (arquivos de texto), no
+[Open Knowledge Format](https://github.com/open-knowledge-format/open-knowledge-format)
+(OKF) v0.3: um agente de IA o lê por um índice e o alimenta todo dia a partir do seu
 próprio trabalho (as suas sessões do Claude Code, a agenda, as notas de reunião). O agente só
 altera o cérebro por pull request, um pedido de mudança que você lê no GitHub, e o seu merge,
 o clique que aprova o pedido, é a aprovação e a verificação.
@@ -156,6 +157,29 @@ seção "Before the first round", e traz os
 [detalhes da segunda máquina](scheduling.md#the-same-vault-on-a-second-machine), inclusive
 como mover as rodadas de uma máquina para a outra.
 
+## Passando um vault do OKF v0.2 para o v0.3
+
+Este kit confere todo vault contra a v0.3 do formato e continua aceitando um que declara 0.2,
+então você escolhe quando mudar a versão. O que ele pede de imediato, de qualquer vault criado
+por um kit anterior, são aspas: o passo 2 não é opcional.
+
+1. Instale o kit novo em todo lugar onde ele roda para este vault, incluindo o CI do vault. Um
+   kit anterior recusa uma configuração que diz `"0.3"`.
+2. No vault, rode `brain-kit update`, que atualiza o `AGENTS.md` e o `CONVENTIONS.md`, e depois
+   `brain-kit validate`. Em `yaml-plain-colon` ele aponta cada valor sem aspas que tem dois-pontos
+   seguidos de espaço, ou que termina em dois-pontos, o que não é YAML válido. Os kits anteriores
+   escreveram sete deles: a `description` dos seis modelos em `templates/` e a de
+   `nucleo/diretrizes-de-resposta.md`. Esses arquivos são seus desde o dia em que o `init` os
+   escreveu, então o `update` nunca os altera: ponha entre aspas, à mão, cada valor que o
+   `validate` apontar, com cada aspa dupla de dentro escrita `\"`. Até lá, o `propose` e a trava
+   de push recusam. Para evitar isso, ponha as aspas nesses sete, e em qualquer outra nota
+   escrita assim, e faça o merge antes do passo 1: o kit 0.2.0 aceita as aspas.
+3. Troque o `okf_version` para `"0.3"` no `brain-kit.config.json` e no `index.md` da raiz, os dois
+   no mesmo pull request: o `validate` aponta quando eles diferem.
+4. Se a configuração tem `validate.timestamp_deviation: "allow"` só porque as notas escrevem o
+   `stale_after` como data simples, tire: a v0.3 aceita uma data simples ali. Uma data simples em
+   `generated.at` ou em `verified` ainda precisa dele.
+
 ## O que há no repositório
 
 O brain-kit é um repositório que pretende ser, ao mesmo tempo:
@@ -260,9 +284,10 @@ fila de perguntas e a tarefa no aplicativo para desktop. Cada falha nomeia o com
 corrige. Por padrão a saída mostra só os avisos e as falhas, com a contagem das linhas `ok`;
 `--verbose` lista todas, e o `--only <id,...>` também lista as verificações que nomeia.
 
-O `validate` confere o vault contra o OKF v0.2 e reporta duas réguas separadas: a
-conformidade do próprio formato e as regras da casa do vault, que são mais estritas de
-propósito. Um vault pode estar conforme ao formato e ainda assim se afastar das próprias
+O `validate` confere o vault contra o OKF v0.3 (um vault que declara 0.2 também é aceito, veja
+[Passando um vault do OKF v0.2 para o v0.3](#passando-um-vault-do-okf-v02-para-o-v03)) e reporta
+duas réguas separadas: a conformidade do próprio formato e as regras da casa do vault, que são
+mais estritas de propósito. Um vault pode estar conforme ao formato e ainda assim se afastar das próprias
 regras, e o relatório diz qual é qual. `--json` gera saída legível por máquina e
 `--only-problems` deixa de fora os grupos que não acharam nada.
 
@@ -540,7 +565,7 @@ A pasta `evals/` traz um caso de `claude plugin eval` por skill e idioma; veja
 
 ## Status
 
-<!-- status-reviewed: 0.2.0 -->
+<!-- status-reviewed: 0.3.0 -->
 
 | Fase | Conteúdo | Estado |
 |---|---|---|
@@ -549,13 +574,13 @@ A pasta `evals/` traz um caso de `claude plugin eval` por skill e idioma; veja
 | 2 | Curador agendado sobre transcripts locais, templates de agendamento | concluída |
 | 3 | Fontes de agenda e notas de reunião (de melhor esforço, por desenho) | concluída |
 | 4 | Briefing matinal | concluída |
-| 5 | Migração do vault original para o kit | em andamento. Feito: a 5a (o que um vault em migração precisa, desde a 0.0.2); o curador agendado do vault saiu dos scripts legados para o kit em 01/10/2026 (um timer de usuário do systemd às 09:30 com novas tentativas às 14:00 e às 20:00, o timer legado desativado) e as primeiras rodadas reais foram acompanhadas; o modelo lê um extrato em texto de cada transcript (0.0.5); o briefing matinal roda como tarefa do aplicativo para desktop e rodou pela primeira vez em 01/10/2026, e desde a 0.0.6 o curador reconhece a sessão dele pelo envelope que o aplicativo põe em volta do prompt da tarefa. Desde a 0.0.10 o que o curador registra é uma configuração do kit, e por padrão ele registra tudo, inclusive informação pessoal e sensível. Falta para a fase terminar: cinco rodadas do curador e três briefings sem falha inexplicada, a limpeza dos scripts legados depois de sete dias estáveis e o primeiro `verify` no vault. O que as rodadas do vault encontraram de 30/09 a 09/10/2026 a 0.1.2 respondeu: um lock do git órfão e o stub do CLI, que a rodada agora repara sozinha, a rede que ainda não tinha voltado quando a máquina acordou e o limite de uso gasto, que ela agora nomeia, e atas numa pasta compartilhada que nenhuma porta alcançava, que ela agora lê. A 0.2.0 trouxe, desligado até a configuração do vault ligar: o `land`, que mescla pull requests de registro quando as verificações passam, a rodada diária com worktree próprio opcional e a rotina de reuniões como tarefa do aplicativo para desktop (o login do CLI não lê o Claude Meetings); a única mudança para todo vault é a espera de até 150 segundos por um lock de outro comando do kit |
+| 5 | Migração do vault original para o kit | em andamento. Feito: a 5a (o que um vault em migração precisa, desde a 0.0.2); o curador agendado do vault saiu dos scripts legados para o kit em 01/10/2026 (um timer de usuário do systemd às 09:30 com novas tentativas às 14:00 e às 20:00, o timer legado desativado) e as primeiras rodadas reais foram acompanhadas; o modelo lê um extrato em texto de cada transcript (0.0.5); o briefing matinal roda como tarefa do aplicativo para desktop e rodou pela primeira vez em 01/10/2026, e desde a 0.0.6 o curador reconhece a sessão dele pelo envelope que o aplicativo põe em volta do prompt da tarefa. Desde a 0.0.10 o que o curador registra é uma configuração do kit, e por padrão ele registra tudo, inclusive informação pessoal e sensível. Falta para a fase terminar: cinco rodadas do curador e três briefings sem falha inexplicada, a limpeza dos scripts legados depois de sete dias estáveis e o primeiro `verify` no vault. O que as rodadas do vault encontraram de 30/09 a 09/10/2026 a 0.1.2 respondeu: um lock do git órfão e o stub do CLI, que a rodada agora repara sozinha, a rede que ainda não tinha voltado quando a máquina acordou e o limite de uso gasto, que ela agora nomeia, e atas numa pasta compartilhada que nenhuma porta alcançava, que ela agora lê. A 0.2.0 trouxe, desligado até a configuração do vault ligar: o `land`, que mescla pull requests de registro quando as verificações passam, a rodada diária com worktree próprio opcional e a rotina de reuniões como tarefa do aplicativo para desktop (o login do CLI não lê o Claude Meetings); a única mudança para todo vault é a espera de até 150 segundos por um lock de outro comando do kit. A 0.3.0 levou o kit ao OKF v0.3, com vaults 0.2 ainda aceitos |
 | 6 | Publicação 0.1.0 no npm | 0.1.0 publicada no npm em 02/10/2026, por decisão do dono, antes da execução por um adotante externo; o que ela e a saída da fase 5 acharem sai como 0.1.x. Feito antes: `docs/incident-response.md`, `examples/minimal-vault`, duas caminhadas numa máquina limpa feitas por um agente no papel de quem usa pela primeira vez, não por uma pessoa (a primeira achou as lacunas entre o `init` e o primeiro pull request, que a 0.0.8 fechou; a segunda seguiu só o README em português, chegou ao primeiro pull request e achou o que a 0.0.9 fechou: um README para quem não é desenvolvedor, um Node mais velho que o mínimo, um `doctor` que não conferia nada antes do primeiro vault e um projeto do vault que só funcionava na máquina que o criou), o Node mínimo aceito fixado em 22 (0.0.9), e uma Release no GitHub com o texto do CHANGELOG para cada tag. Feito depois: em 05/10/2026, a primeira pessoa de fora fez o caminho, no Windows 10, do `init` a quatro pull requests mesclados, com o plugin e os hooks funcionando, sem cronometrar; o que ela achou (o Windows, as sessões longas e, no CI, a trava de push no macOS) a 0.1.1 corrigiu. Falta: uma execução cronometrada por um adotante externo, uma pessoa que não é quem mantém o projeto (o critério da 0.1.0: de uma máquina limpa a um vault validado, o plugin instalado, o hook ativo e o primeiro pull request em menos de 30 minutos no relógio do próprio adotante; a estimativa do README, com a leitura, é de cerca de 35, e nenhuma pessoa cronometrou o caminho ainda) e a saída da fase 5 |
 | 7 | Outras forjas, outros harnesses, mais fontes, cada um só quando um segundo caso real precisar | planejada |
 
-A tag mais recente é a `v0.2.0`. Toda versão a partir da 0.0.2 é uma tag do git, e a 0.1.0 é
+A tag mais recente é a `v0.3.0`. Toda versão a partir da 0.0.2 é uma tag do git, e a 0.1.0 é
 também a primeira no npm (`second-brain-kit`) desde o esqueleto 0.0.1 da fase 0; a 0.1.1, a
-0.1.2 e a 0.2.0 ainda não estão no npm, e o passo 1 do README instala a mais recente pela tag.
+0.1.2, a 0.2.0 e a 0.3.0 ainda não estão no npm, e o passo 1 do README instala a mais recente pela tag.
 
 O kit está em construção. A fase 1 está concluída: o validador, o linter, as travas de push,
 o `init`, o `init --adopt`, o `update`, o `doctor`, o loop de pull request (`sync`,

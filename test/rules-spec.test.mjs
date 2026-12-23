@@ -115,7 +115,7 @@ function findingsForRealVault(fileContents) {
   return runSpecRules(files, context);
 }
 
-// One clean note that satisfies all nine rules at once, including the
+// One clean note that satisfies every rule at once, including the
 // case that matters most: stale_after as a datetime WITH AN OFFSET, which
 // is exactly the shape the original validator failed under a [spec]
 // label even though the canonical format accepts it. Every per-rule
@@ -139,7 +139,7 @@ const CLEAN_NOTE = [
 ].join('\n');
 
 // Broadened in fix round 1: this is the only test certifying the absence
-// of a false positive across all nine rules AT ONCE, and a narrower one
+// of a false positive across every rule AT ONCE, and a narrower one
 // (a single field-free log) would not have caught any of the three
 // review findings that live in this exact area (a fenced heading/date
 // pair read as real, a comment in the root index read as a declaration,
@@ -189,7 +189,7 @@ test('a vault where every note satisfies every rule, the root index carries no f
 
 // --- SPEC_RULES and runSpecRules: shape and the ruler+id identity -------------
 
-test('SPEC_RULES is a plain array of nine rule objects, each with a stable id and a section string, and a check function', () => {
+test('SPEC_RULES is a plain array of eleven rule objects, each with a stable id and a section string, and a check function', () => {
   assert.ok(Array.isArray(SPEC_RULES));
   assert.deepEqual(
     SPEC_RULES.map((rule) => rule.id),
@@ -202,7 +202,9 @@ test('SPEC_RULES is a plain array of nine rule objects, each with a stable id an
       'status-enum',
       'stale-after-format',
       'sources-resource',
+      'superseded-by',
       'unique-keys',
+      'yaml-plain-colon',
     ],
   );
   for (const rule of SPEC_RULES) {
@@ -213,38 +215,35 @@ test('SPEC_RULES is a plain array of nine rule objects, each with a stable id an
   }
 });
 
-// The level belongs to the CHECK, not to the rule (fix round 3):
-// index-no-frontmatter and log-format each emit both a 'must' and a
-// 'should' finding from different checks, so neither carries one
-// uniform level of its own; every finding either of them produces must
-// set its own `level`, with nothing to silently fall back to. The other
-// seven rules agree with themselves (type-required always 'must'; the
-// five section 5 to 10 rules and unique-keys always 'should'), so their
-// rule object carries that one level as every one of their findings'
-// default.
-test('type-required is must-level, the five section 5 to 10 rules and unique-keys are should-level; index-no-frontmatter and log-format carry no single level of their own', () => {
+// The level belongs to the CHECK, not to the rule (fix round 3): log-format
+// emits both a 'must' and a 'should' finding, so it carries no level of its
+// own. type-required is 'should' (section 3.2), and its one 'must' finding,
+// a block that is never closed, sets its own.
+test('index-no-frontmatter and yaml-plain-colon are must-level, log-format carries no single level, and every other rule is should-level', () => {
   const levelById = Object.fromEntries(SPEC_RULES.map((rule) => [rule.id, rule.level]));
   assert.deepEqual(levelById, {
-    'type-required': 'must',
-    'index-no-frontmatter': undefined,
+    'type-required': 'should',
+    'index-no-frontmatter': 'must',
     'log-format': undefined,
     'generated-actor': 'should',
     'verified-events': 'should',
     'status-enum': 'should',
     'stale-after-format': 'should',
     'sources-resource': 'should',
+    'superseded-by': 'should',
     'unique-keys': 'should',
+    'yaml-plain-colon': 'must',
   });
 });
 
 test('every finding carries the same level its rule does', () => {
   const files = {
     ...cleanVaultFiles(),
-    'people/must-violation.md': 'no frontmatter at all, a must-level problem\n',
+    'people/index.md': '---\ntitle: an index with frontmatter, a must-level problem\n---\n# People\n',
     'people/should-violation.md': CLEAN_NOTE.replace('status: stable # confirmed after the latest review', 'status: pending'),
   };
   const findings = findingsFor(files);
-  const must = findings.filter((f) => isSpec('type-required')(f) && f.file === 'people/must-violation.md');
+  const must = findings.filter((f) => isSpec('index-no-frontmatter')(f) && f.file === 'people/index.md');
   const should = findings.filter((f) => isSpec('status-enum')(f) && f.file === 'people/should-violation.md');
   assert.equal(must.length, 1);
   assert.equal(must[0].level, 'must');
@@ -290,10 +289,10 @@ test('every finding this ruler raises about something ABSENT carries absence, ev
     'notes/no-events.md': '---\ntype: note\nverified:\n---\nBody.\n',
     'notes/blank-event.md': '---\ntype: note\nverified: { by: , at: }\n---\nBody.\n',
     'notes/no-resource.md': '---\ntype: note\nsources:\n  - resource:\n---\nBody.\n',
-    // One note, six block-scalar headers: every reader in
+    // One note, seven block-scalar headers: every reader in
     // src/frontmatter.mjs declines this shape, so this single file
     // reaches every shape-readable push in this file.
-    'notes/unreadable.md': '---\ntype: >\ngenerated: |\nverified: |\nstatus: >\nstale_after: |\nsources: >\n---\nBody.\n',
+    'notes/unreadable.md': '---\ntype: >\ngenerated: |\nverified: |\nstatus: >\nstale_after: |\nsources: >\nsuperseded_by: |\n---\nBody.\n',
   };
   const findings = findingsFor(files);
   const pairs = (predicate) => [...new Set(findings.filter(predicate).map((f) => `${f.id}/${f.check}`))].sort();
@@ -313,6 +312,7 @@ test('every finding this ruler raises about something ABSENT carries absence, ev
     'sources-resource/shape-readable',
     'stale-after-format/shape-readable',
     'status-enum/shape-readable',
+    'superseded-by/shape-readable',
     'type-required/shape-readable',
     'verified-events/shape-readable',
   ]);
@@ -378,11 +378,13 @@ test('type-required flags a note with no frontmatter at all and, separately, one
   const noFrontmatter = findings.filter((f) => isSpec('type-required')(f) && f.file === 'people/no-frontmatter.md');
   assert.equal(noFrontmatter.length, 1);
   assert.equal(noFrontmatter[0].line, null);
+  assert.equal(noFrontmatter[0].level, 'should'); // section 3.2: not a concept, so a warning, not a non-conformance
   assert.match(renderedMessage(noFrontmatter[0]), /no frontmatter at all/);
 
   const noTypeKey = findings.filter((f) => isSpec('type-required')(f) && f.file === 'people/no-type-key.md');
   assert.equal(noTypeKey.length, 1);
   assert.equal(noTypeKey[0].line, null);
+  assert.equal(noTypeKey[0].level, 'should');
   assert.match(renderedMessage(noTypeKey[0]), /required/);
   assert.ok(!/no frontmatter at all/.test(renderedMessage(noTypeKey[0])), 'a well-formed block with no type key must not be told it has no frontmatter at all');
 
@@ -407,6 +409,7 @@ test('type-required never says a type is missing when its frontmatter is merely 
   assert.equal(unterminated.length, 1);
   assert.ok(!/missing/.test(renderedMessage(unterminated[0])), 'must not claim the type is missing when it is plainly on screen');
   assert.match(renderedMessage(unterminated[0]), /never closed|not closed/);
+  assert.equal(unterminated[0].level, 'must'); // section 11.1: this block does not parse
 
   const closed = findings.filter((f) => isSpec('type-required')(f) && f.file === 'people/closed-no-type.md');
   assert.equal(closed.length, 1);
@@ -427,6 +430,7 @@ test('type-required flags a type key present but left empty, distinct from both 
   const findings = findingsFor(files).filter((f) => isSpec('type-required')(f) && f.file === 'people/empty-type.md');
   assert.equal(findings.length, 1);
   assert.match(renderedMessage(findings[0]), /empty/);
+  assert.equal(findings[0].level, 'should');
 });
 
 test('type-required exempts index.md and log.md at any depth, even though neither carries a type, but still flags an ordinary file beside them with the same problem', () => {
@@ -450,46 +454,15 @@ test('type-required exempts index.md and log.md at any depth, even though neithe
 
 // --- index-no-frontmatter -------------------------------------------------------
 
-test('index-no-frontmatter allows the root index to have no frontmatter at all, or only okf_version, but flags any other key alongside it, at that key\x27s own line', () => {
-  const withOkfVersionOnly = { ...cleanVaultFiles(), 'index.md': '---\nokf_version: "0.2"\n---\n# Welcome\n' };
-  const withNoFrontmatterAtAll = { ...cleanVaultFiles(), 'index.md': '# Welcome, no frontmatter at all\n' };
-  const withExtraKey = { ...cleanVaultFiles(), 'index.md': '---\nokf_version: "0.2"\ntitle: My Vault\n---\n# Welcome\n' };
-
-  assert.deepEqual(findingsFor(withOkfVersionOnly).filter(isSpec('index-no-frontmatter')), []);
-  assert.deepEqual(findingsFor(withNoFrontmatterAtAll).filter(isSpec('index-no-frontmatter')), []);
-
-  const bad = findingsFor(withExtraKey).filter(isSpec('index-no-frontmatter'));
-  assert.equal(bad.length, 1);
-  assert.equal(bad[0].file, 'index.md');
-  assert.equal(bad[0].line, 3); // line 1 "---", line 2 okf_version, line 3 the extra key
-  assert.match(renderedMessage(bad[0]), /okf_version/);
-  // Section 8's exception names only okf_version; whether another key
-  // breaks the structure is arguable, and the rule for an arguable
-  // reading is to claim the lower level.
-  assert.equal(bad[0].level, 'should');
-});
-
-// Fix round 1, two defects in the same check: a YAML comment annotating
-// okf_version was read as a forbidden declaration (a person's own note
-// should never be told it is a declaration), and the mirror defect this
-// port had introduced, an indented line was silently allowed no matter
-// what it said, where the original validator caught it. Both pinned
-// down together, against the same almost-clean root index.
-test('index-no-frontmatter exempts a YAML comment annotating okf_version, but still flags an indented extra line, not only a column-0 one', () => {
-  const withComment = {
-    ...cleanVaultFiles(),
-    'index.md': '---\n# a note for humans about this key, not a declaration\nokf_version: "0.2"\n---\n# Welcome\n',
-  };
-  assert.deepEqual(findingsFor(withComment).filter(isSpec('index-no-frontmatter')), []);
-
-  const withIndentedExtra = {
-    ...cleanVaultFiles(),
-    'index.md': '---\nokf_version: "0.2"\n  title: My Vault\n---\n# Welcome\n',
-  };
-  const bad = findingsFor(withIndentedExtra).filter(isSpec('index-no-frontmatter'));
-  assert.equal(bad.length, 1);
-  assert.equal(bad[0].line, 3);
-  assert.match(renderedMessage(bad[0]), /title/);
+test('index-no-frontmatter allows the root index any frontmatter at all, the bundle metadata and extension keys of section 8.1 included, but not a non-root index carrying the same block', () => {
+  const metadata = '---\n# the bundle\nokf_version: "0.3"\ntitle: My Vault\nlicense: CC-BY-4.0\nx-ana-owner:\n  name: Ana\n---\n# Welcome\n';
+  for (const root of [metadata, '---\nokf_version: "0.2"\n---\n# Welcome\n', '# Welcome, no frontmatter at all\n']) {
+    assert.deepEqual(findingsFor({ ...cleanVaultFiles(), 'index.md': root }), []);
+  }
+  const nested = findingsFor({ ...cleanVaultFiles(), 'people/index.md': metadata });
+  assert.deepEqual(nested.map((f) => [f.id, f.file, f.level]), [['index-no-frontmatter', 'people/index.md', 'must']]);
+  assert.match(renderedMessage(nested[0]), /only the root index/);
+  assert.doesNotMatch(renderedMessage(nested[0]), /okf_version/);
 });
 
 test('index-no-frontmatter flags any non-root index.md that carries frontmatter at all, at line 1, but allows one with none', () => {
@@ -516,13 +489,13 @@ test('log-format flags a log.md that carries frontmatter, at line 1, but allows 
   assert.equal(bad[0].file, 'memory/log.md');
   assert.equal(bad[0].line, 1);
   assert.match(renderedMessage(bad[0]), /frontmatter/);
-  // Section 9 is silent on frontmatter in the log; the structure it shows has none.
-  assert.equal(bad[0].level, 'should');
+  // Section 9: "`log.md` has no frontmatter.", and section 11.1 makes that conformance.
+  assert.equal(bad[0].level, 'must');
 });
 
 // Fix round 4: the heading check is three-way, and the two levels fix
 // round 3 assigned were backwards. Section 9's one MUST is "Date
-// headings MUST use ISO 8601 `YYYY-MM-DD` form", so a heading that is
+// headings MUST use the ISO 8601 `YYYY-MM-DD` form.", so a heading that is
 // plainly an attempt at a date and is NOT in that form ("## 2026-5-22",
 // "## 22/05/2026") is the most direct violation the section has, and was
 // being reported at 'should' with a message saying it "is not a date".
@@ -583,10 +556,10 @@ test('log-format flags dates that run oldest-first instead of most-recent-first,
   assert.equal(findings.length, 1);
   assert.equal(findings[0].line, 5);
   assert.match(renderedMessage(findings[0]), /most recent to oldest/);
-  // Section 9 opens "The format is a flat list of date-grouped entries,
-  // newest first:", so ordering is STATED, not merely shown by the
-  // example, and section 11 clause 3 makes following section 9 a matter
-  // of conformance. Fix rounds 1 to 3 graded this 'should' on the false
+  // Section 9 says "The format is a flat list of entries that are grouped
+  // by date, with the newest date first:", so ordering is STATED, not
+  // merely shown by the example, and section 11.1 makes agreeing with
+  // section 9 a matter of conformance. Fix rounds 1 to 3 graded this 'should' on the false
   // claim that the section was silent about order.
   assert.equal(findings[0].level, 'must');
 });
@@ -657,7 +630,7 @@ test('log-format survives malformed and binary-ish content without throwing, and
   assert.equal(messy.length, 2);
   assert.equal(messy[0].level, 'should'); // "## not-a-real-date" is prose, not an attempt at a date
   assert.match(renderedMessage(messy[0]), /is not a date heading/);
-  assert.equal(messy[1].level, 'must'); // ordering: section 9 states "newest first"
+  assert.equal(messy[1].level, 'must'); // ordering: section 9 states "with the newest date first"
   assert.match(renderedMessage(messy[1]), /most recent to oldest/);
 });
 
@@ -839,11 +812,16 @@ test('a quoted generated key is read correctly and its finding reports a real li
   assert.equal(findings[0].line, 3); // line 1 "---", line 2 "type: person", line 3 "generated": {...}
 });
 
-test('generated-actor requires at, when present, to be an ISO 8601 datetime, but accepts one with an explicit offset', () => {
-  const files = { ...cleanVaultFiles(), 'people/bad-at.md': CLEAN_NOTE.replace('at: 2026-09-18T09:30:00Z }', 'at: 18/09/2026 }') };
-  const findings = findingsFor(files).filter((f) => isSpec('generated-actor')(f) && f.file === 'people/bad-at.md');
-  assert.equal(findings.length, 1);
-  assert.match(renderedMessage(findings[0]), /ISO 8601/);
+test('generated-actor asks for a datetime with an offset in at, when present: a plain date is told it is a recommendation of section 5, not that it is invalid', () => {
+  const files = { ...cleanVaultFiles(), 'people/bad-at.md': CLEAN_NOTE.replace('at: 2026-09-18T09:30:00Z }', 'at: 18/09/2026 }'), 'people/date-at.md': CLEAN_NOTE.replace('at: 2026-09-18T09:30:00Z }', 'at: 2026-09-18 }') };
+  const findings = findingsFor(files).filter(isSpec('generated-actor'));
+  assert.deepEqual(findings.map((f) => [f.file, f.check, f.level, f.deviationEligible]), [
+    ['people/bad-at.md', 'timestamp-form', 'should', true],
+    ['people/date-at.md', 'timestamp-form', 'should', true],
+  ]);
+  assert.match(renderedMessage(findings[0]), /neither a calendar date/);
+  assert.match(renderedMessage(findings[1]), /section 5 recommends/);
+  assert.match(renderedMessage(findings[1]), /a plain date is valid/);
   // people/ana.md, present in every fixture above via cleanVaultFiles(), keeps its
   // "at: 2026-09-18T09:30:00Z" (an offset of zero, spelled "Z") and reports nothing.
 });
@@ -875,11 +853,9 @@ test('verified-events requires both by and at on a single inline event, but allo
   // people/ana.md keeps its complete inline event and reports nothing (see the clean-baseline test).
 });
 
-// Fix round 5: this module quotes section 5 as binding "every
-// timestamp-valued key", and verified[].at used to be checked only for
-// presence, the same as by, even though it is exactly as timestamp-
-// valued as generated.at. A non-blank but malformed at (no offset, or a
-// plain date) must now be its own finding, distinct from a missing one,
+// Fix round 5: verified[].at used to be checked only for presence, the
+// same as by, even though section 5 names it beside generated.at. A
+// non-blank at that is not a datetime with an offset is its own finding, distinct from a missing one,
 // under the event-timestamp-form check.
 test('verified-events requires at to be an ISO 8601 datetime with an explicit offset, not merely present, and reports it as event-timestamp-form', () => {
   const files = {
@@ -911,6 +887,10 @@ test('verified-events names a blank at and a malformed at with two different che
   assert.equal(blank.length, 1);
   assert.equal(malformed.length, 1);
   assert.notEqual(blank[0].check, malformed[0].check, 'a missing at and a malformed at must never be named by the same check');
+  assert.match(renderedMessage(malformed[0]), /section 5 recommends/);
+  const invalid = findingsFor({ ...cleanVaultFiles(), 'people/soon.md': CLEAN_NOTE.replace('at: 2026-09-18T10:00:00Z }', 'at: soon }') });
+  assert.deepEqual(invalid.map((f) => [f.id, f.check]), [['verified-events', 'event-timestamp-form']]);
+  assert.match(renderedMessage(invalid[0]), /neither a calendar date/);
 });
 
 test('verified-events reads a block list of multiple events and flags only the one missing a field, by index', () => {
@@ -991,32 +971,26 @@ test('status-enum does not fire when status is absent, but does fire, against PA
 
 // --- stale-after-format ----------------------------------------------------------
 
-// Fix round 2: section 5 of the format states, quoted whole since fix
-// round 4 (earlier rounds stopped this sentence short inside its own
-// quotation marks, which is an alteration, not a shortening), "Every
-// timestamp-valued key in OKF is an ISO 8601 datetime with an explicit
-// UTC offset, for example `2026-06-30T14:00:00Z`.", with
-// no alternative on offer, so the plan's earlier "a plain date is
-// accepted too" was leniency wearing a specification badge. This is
-// still the case that matters most, in the opposite direction from
-// round 1: a datetime with an offset must pass (the original validator
-// failed exactly this under a [spec] label), and a plain date, once
-// accepted here, must now be a finding that says the format requires
-// the offset, not merely that the shape is unrecognised.
-test('stale-after-format requires an explicit UTC offset per section 5: a datetime with an offset passes, a plain date no longer does', () => {
+// Section 5 gives a timestamp two forms: a date-time with an offset, and a
+// date only (the start of that day in UTC). A date-time without an offset
+// is neither.
+test('stale-after-format accepts both forms of section 5, a datetime with an offset and a plain date, and flags a datetime with no offset', () => {
   // people/ana.md, in cleanVaultFiles(), already carries the offset form
   // (2026-12-18T00:00:00-03:00) and is asserted clean by the baseline test.
   const files = {
     ...cleanVaultFiles(),
     'people/date-only.md': CLEAN_NOTE.replace('stale_after: 2026-12-18T00:00:00-03:00', 'stale_after: 2026-12-18'),
+    'people/quoted-date.md': CLEAN_NOTE.replace('stale_after: 2026-12-18T00:00:00-03:00', 'stale_after: "2026-12-18"'),
+    'people/no-offset.md': CLEAN_NOTE.replace('stale_after: 2026-12-18T00:00:00-03:00', 'stale_after: 2026-12-18T00:00:00'),
   };
-  const findings = findingsFor(files).filter((f) => isSpec('stale-after-format')(f) && f.file === 'people/date-only.md');
-  assert.equal(findings.length, 1);
-  assert.match(renderedMessage(findings[0]), /explicit UTC offset/);
+  const findings = findingsFor(files);
+  assert.deepEqual(findings.map((f) => [f.id, f.file, f.level, f.deviationEligible]), [['stale-after-format', 'people/no-offset.md', 'should', true]]);
+  assert.match(renderedMessage(findings[0]), /YYYY-MM-DD/);
+  assert.match(renderedMessage(findings[0]), /UTC offset/);
   assert.match(renderedMessage(findings[0]), /section 5/);
 });
 
-test('stale-after-format flags any value that is not a datetime with an explicit UTC offset, including a placeholder-looking value, since the spec ruler has no notion of templates', () => {
+test('stale-after-format flags any value in neither form of section 5, including a placeholder-looking value, since the spec ruler has no notion of templates', () => {
   // Placeholder exemption is a house-only concept (a documented defect of
   // the original validator this port deliberately does not reproduce): it
   // applies only under the configured templates directory, in the house
@@ -1040,17 +1014,14 @@ test('stale-after-format flags any value that is not a datetime with an explicit
 // calendar-valid neighbour that differs by the smallest possible margin
 // (a leap year for the 29th of February, a 30-day month for the 30th),
 // so this is checking the calendar, not merely rejecting big numbers.
-// Fix round 2 changed the accepted SHAPE (a datetime with an offset
-// only, no more plain date), but the calendar check underneath it is
-// the same one fix round 1 added, so every case here now carries the
-// offset that stale_after requires, isolating "is the calendar right"
-// from "is the offset there" instead of conflating the two.
+// Both accepted forms go through the calendar.
 test('stale-after-format checks the calendar, not just the shape: a real datetime with impossible components is flagged, and its calendar-valid neighbour is not', () => {
   const impossible = {
     '29 February in a non-leap year': 'stale_after: 2026-02-29T00:00:00Z',
     '31st of April': 'stale_after: 2026-04-31T00:00:00Z',
     '13th month': 'stale_after: 2026-13-01T00:00:00Z',
     '99th day': 'stale_after: 2026-01-99T00:00:00Z',
+    'a plain date that never happened': 'stale_after: 2026-02-29',
   };
   for (const [label, replacement] of Object.entries(impossible)) {
     const files = { ...cleanVaultFiles(), 'people/bad.md': CLEAN_NOTE.replace('stale_after: 2026-12-18T00:00:00-03:00', replacement) };
@@ -1182,10 +1153,8 @@ test('sources-resource requires every entry to carry a non-empty resource, flagg
   );
 });
 
-// Fix round 5: sources[].last_modified is exactly as timestamp-valued
-// as generated.at, and this rule used to never check it at all, against
-// the same section 5 sentence the whole file quotes as binding "every"
-// such key. Absence is not itself a finding (last_modified is not named
+// Fix round 5: sources[].last_modified is one of the timestamp keys
+// section 5 lists, and this rule used to never check it at all. Absence is not itself a finding (last_modified is not named
 // as required anywhere); a malformed one, when present, is, and it is
 // the entry-timestamp-form check that reports it, distinct from
 // entry-resource.
@@ -1194,11 +1163,11 @@ test('sources-resource checks last_modified\x27s form when present, but leaves i
     ...cleanVaultFiles(),
     'people/sources-good-last-modified.md': CLEAN_NOTE.replace(
       'sources:\n  - resource: https://example.com/ana',
-      'sources:\n  - resource: https://example.com/ana\n    last_modified: 2026-09-01T00:00:00Z',
+      'sources:\n  - resource: https://example.com/ana\n    last_modified: 2026-09-01T00:00:00Z\n  - resource: https://example.com/bruno\n    last_modified: 2026-09-01',
     ),
     'people/sources-bad-last-modified.md': CLEAN_NOTE.replace(
       'sources:\n  - resource: https://example.com/ana',
-      'sources:\n  - resource: https://example.com/ana\n    last_modified: 2026-09-01',
+      'sources:\n  - resource: https://example.com/ana\n    last_modified: 2026-09-01T00:00:00',
     ),
   };
   const findings = findingsFor(files);
@@ -1207,6 +1176,7 @@ test('sources-resource checks last_modified\x27s form when present, but leaves i
   const bad = findings.filter((f) => isSpec('sources-resource')(f) && f.file === 'people/sources-bad-last-modified.md');
   assert.equal(bad.length, 1);
   assert.equal(bad[0].check, 'entry-timestamp-form');
+  assert.equal(bad[0].deviationEligible, true);
   assert.match(renderedMessage(bad[0]), /last_modified/);
 });
 
@@ -1222,6 +1192,29 @@ test('sources-resource does not fire when sources is absent, but does fire, agai
   const unreadable = findings.filter((f) => isSpec('sources-resource')(f) && f.file === 'people/unreadable-sources.md');
   assert.equal(unreadable.length, 1);
   assert.match(renderedMessage(unreadable[0]), /PARSER_LIMITS/);
+});
+
+// --- superseded-by ----------------------------------------------------------------
+
+test('superseded-by flags a replacement on a note that is not deprecated, and leaves a deprecated one, an empty value and an absent key alone', () => {
+  const withStatus = (status, supersededBy) => CLEAN_NOTE.replace('status: stable # confirmed after the latest review\n', `${status}${supersededBy}`);
+  const files = {
+    ...cleanVaultFiles(),
+    'people/deprecated.md': withStatus('status: deprecated\n', 'superseded_by: /people/ana.md\n'),
+    'people/empty.md': withStatus('status: stable\n', 'superseded_by:\n'),
+    'people/no-status.md': withStatus('', 'superseded_by: ana.md\n'),
+    'people/stable.md': withStatus('status: stable\n', 'superseded_by: ana.md\n'),
+    'people/unreadable.md': withStatus('status: deprecated\n', 'superseded_by:\n  - ana.md\n'),
+    // A status nobody could read is status-enum's finding, not a claim that it is not deprecated.
+    'people/unreadable-status.md': withStatus('status: |\n', 'superseded_by: ana.md\n'),
+  };
+  const findings = findingsFor(files).filter(isSpec('superseded-by'));
+  assert.deepEqual(findings.map((f) => [f.file, f.check, f.line, f.level]), [
+    ['people/no-status.md', 'status-deprecated', 5, 'should'],
+    ['people/stable.md', 'status-deprecated', 6, 'should'],
+    ['people/unreadable.md', 'shape-readable', 6, 'should'],
+  ]);
+  assert.match(renderedMessage(findings[0]), /status: deprecated/);
 });
 
 // --- unique-keys ------------------------------------------------------------------
@@ -1272,6 +1265,123 @@ test('unique-keys checks the root index too: okf_version declared twice passes i
   const findings = findingsFor(files);
   assert.deepEqual(findings.filter(isSpec('index-no-frontmatter')), []);
   assert.deepEqual(findings.filter(isSpec('unique-keys')).map((f) => [f.file, f.line, f.params.key]), [['index.md', 3, 'okf_version']]);
+});
+
+// --- yaml-plain-colon --------------------------------------------------------------
+
+function plainColonIn(...frontmatter) {
+  const files = { ...cleanVaultFiles(), 'notes/colon.md': ['---', ...frontmatter, '---', 'title: body: text', ''].join('\n') };
+  return findingsFor(files).filter(isSpec('yaml-plain-colon')).map((f) => [f.params.key, f.line]);
+}
+
+// The seven values the shipped English templates and core note carried
+// unquoted; the Portuguese pack has the same seven shapes.
+const SHIPPED_PLAIN_COLONS = [
+  '<One sentence: what the book argues and what the owner took from it.>',
+  '<One sentence: who this person is and why they matter to the owner.>',
+  '<One sentence: what this organization is and how it relates to the owner.>',
+  '<One sentence: the question this reflection is working through.>',
+  '<One sentence: what was decided and why.>',
+  '<One sentence: what this project delivers and for whom.>',
+  'How the agent answers the owner: tone, length, and what it must never do.',
+];
+
+test('yaml-plain-colon flags an unquoted value holding a colon and a space, or ending in a colon, at must-level, and passes the same value in quotes', () => {
+  for (const value of SHIPPED_PLAIN_COLONS) {
+    assert.deepEqual(plainColonIn('type: note', `description: ${value}`), [['description', 3]], value);
+    assert.deepEqual(plainColonIn('type: note', `description: "${value}"`), [], value);
+  }
+  assert.deepEqual(plainColonIn('type: note', 'title: Things to do:', 'x-note: a:\tb', 'also: ends here: # a comment'), [['title', 3], ['x-note', 4], ['also', 5]]);
+
+  const [finding] = findingsFor({ ...cleanVaultFiles(), 'notes/a.md': '---\ntype: note\ntitle: Plan: the first\n---\n' });
+  assert.deepEqual([finding.id, finding.level, finding.check, finding.unreadable], ['yaml-plain-colon', 'must', 'value-quoted', false]);
+  assert.match(renderedMessage(finding), /^title /);
+  assert.match(renderedMessage(finding), /in quotes/);
+});
+
+test('yaml-plain-colon reads the root index too', () => {
+  const findings = findingsFor({ ...cleanVaultFiles(), 'index.md': '---\nokf_version: "0.3"\ntitle: Ana: a vault\n---\n# Welcome\n' });
+  assert.deepEqual(findings.map((f) => [f.id, f.file, f.line]), [['yaml-plain-colon', 'index.md', 3]]);
+});
+
+test('yaml-plain-colon judges the fields of a block mapping and of list entries, at any indentation of the markers', () => {
+  assert.deepEqual(plainColonIn(
+    'type: note',
+    'sources: # two of them',
+    '  - id: one',
+    '    title: Minutes: the first',
+    '',
+    '  - title: Minutes: the second',
+    '    resource: https://example.com/a',
+    'generated:',
+    '  by: human:ana',
+    '  note: seen: twice',
+    'verified:',
+    '- by: process:x',
+    '  note: seen: again',
+    '- note: seen: at the marker',
+  ), [['title', 5], ['title', 7], ['note', 11], ['note', 14], ['note', 15]]);
+});
+
+test('yaml-plain-colon says nothing about a valid value: a colon with no space after it, and every value it never judges', () => {
+  for (const value of [
+    'https://example.com/a?b=c:d', '10:30', 'human:ana', 'process:x', '2026-09-18T09:30:00Z', '', 'a value # note: a comment', '# note: a comment',
+    '"a: b"', "'it''s: b'", '"a: b" # c: d', '{ by: human:ana, at: 2026-09-18T09:30:00Z }', '[{ a: b }, "c: d"]', '&x { a: b }', '*x', '!!str "a: b"',
+  ]) {
+    assert.deepEqual(plainColonIn('type: note', `key: ${value}`), [], value);
+    assert.deepEqual(plainColonIn('type: note', 'x-list:', `  - key: ${value}`, '    other: fine'), [], `nested ${value}`);
+  }
+  for (const item of ['- { title: a, note: b }', '- "say \\": a: b"', '- word # note: a: b', '- https://example.com', '# note: a: b']) {
+    assert.deepEqual(plainColonIn('type: note', 'x-list:', `  ${item}`), [], item);
+  }
+});
+
+test('yaml-plain-colon skips the content of a block scalar, and judges the field after it', () => {
+  assert.deepEqual(plainColonIn('description: |', '  text: with: colons', '', '  - more: of: it', 'title: a: b'), [['title', 6]]);
+  assert.deepEqual(plainColonIn('description: >-', '  text: with: colons', 'type: note'), []);
+  assert.deepEqual(plainColonIn('sources:', '  - note: |2-', '      text: with: colons', '    title: a: b', '  - |', '    text: with: colons', '  - title: c: d'), [['title', 5], ['title', 8]]);
+  assert.deepEqual(plainColonIn('x-list:', '  key:', '    |', '    text: with: colons', 'title: a: b'), [['title', 6]]);
+});
+
+test('yaml-plain-colon judges nothing after a value left open on its line, until the next top-level key', () => {
+  assert.deepEqual(plainColonIn('description: "open here', '  text: with: colons"', 'title: a: b'), [['title', 4]]);
+  for (const open of ["title: 'open here", 'title: "escaped \\" quote', '"open item', 'title: { a: b,', '{ a: b,', 'title: !!str "open']) {
+    assert.deepEqual(plainColonIn('sources:', `  - ${open}`, '    text: with: colons', '  - text: with: colons', 'title: a: b'), [['title', 6]], open);
+  }
+  assert.deepEqual(plainColonIn('{', 'type: note, title: x', '}'), [], 'a block that is one inline mapping');
+  assert.deepEqual(plainColonIn('{ type: note, title: x }'), []);
+});
+
+// Every block here is valid YAML: the last line of each is the inside of
+// another value, or a value that only looks like it ends in a colon.
+test('yaml-plain-colon stops at a line it cannot follow, and says nothing until the next top-level key', () => {
+  for (const block of [
+    ['x-agenda:', '  10:30: |', '    Pauta: decidir: preco'],
+    ['x:', '  human:ana: "first line', '    second: line: x"'],
+    ['x:', '  - http://x.com: >-', '      a: b: c'],
+    ['x:', "  - 'it''s': |", '      a: b: c'],
+    ['x:', '  - [a]: |', '      a: b: c'],
+    ['x:', '  - { id: a, # first }', '      title: b, note: c }'],
+    ['x:', '  - [ "a\\"]",', '      a: b, c: d ]'],
+    ["x:", "  - [ it's, \"b', ]", '      a: b: c" ]'],
+    ['x:', '  ? |', '    a: b: c', '  : d'],
+    ['x:', '  - ? |', '      a: b: c', '    : d'],
+  ]) {
+    assert.deepEqual(plainColonIn(...block), [], block.join('\n'));
+    assert.deepEqual(plainColonIn(...block, 'title: a: b'), [['title', block.length + 2]], block.join('\n'));
+  }
+  assert.deepEqual(plainColonIn('title: ends here:\u00a0', 'x:', '  note: ends here:\u00a0'), []);
+});
+
+// --- a value that is the same as an absent key (section 11.2) -----------------------
+
+test('a null, an empty string, an empty list and a lone comment in status, stale_after and superseded_by are an absent key, and a null type is an empty one', () => {
+  for (const value of ['', ' null', ' Null', ' NULL', ' ~', ' ""', ' []', ' # not decided yet', ' ~ # none']) {
+    const note = `---\ntype: note\nstatus:${value}\nstale_after:${value}\nsuperseded_by:${value}\n---\nBody.\n`;
+    assert.deepEqual(findingsFor({ ...cleanVaultFiles(), 'notes/empty.md': note }), [], value);
+    const untyped = findingsFor({ ...cleanVaultFiles(), 'notes/untyped.md': `---\ntype:${value}\n---\nBody.\n` });
+    assert.deepEqual(untyped.map((f) => [f.id, f.check]), [['type-required', 'type-non-empty']], value);
+  }
 });
 
 // --- a rule must never throw: malformed, truncated, empty and binary-ish files ----

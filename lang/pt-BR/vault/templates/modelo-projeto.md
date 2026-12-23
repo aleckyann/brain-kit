@@ -1,7 +1,7 @@
 ---
 type: project
 title: <Nome do projeto>
-description: <Uma frase: o que este projeto entrega e para quem.>
+description: "<Uma frase: o que este projeto entrega e para quem.>"
 situacao: ideia
 generated:
   by: <ator>

@@ -33,6 +33,7 @@ import { LINT_RULES } from '../src/rules/lint.mjs';
 import { GENERIC_PATTERNS } from '../src/leak.mjs';
 import { EXIT } from '../src/exit-codes.mjs';
 import { PLACEHOLDERS, completeDefaults } from '../src/init/config.mjs';
+import { MANAGED_SKELETON_FILES } from '../src/init/skeleton.mjs';
 import { makeTempDir } from './helpers/tmp.mjs';
 
 const BIN = join(KIT_ROOT, 'bin', 'brain-kit.mjs');
@@ -287,6 +288,24 @@ for (const lang of LANGS) {
   // capture in the log (its path and its capture marker) with follow-ups
   // and promises in their files, propose by pull request, never write
   // `verified`. And the Claude Code pointer points at the contract.
+  test(`${lang}: a new vault declares OKF 0.3 in its configuration and its root index, and no contract file names a version`, () => {
+    assert.equal(readDefaults(lang).okf_version, '0.3');
+    assert.match(readFileSync(join(skeletonDir(lang), 'index.md'), 'utf8'), /^---\nokf_version: "0\.3"\n---\n/);
+    // `update` refreshes these in vaults that still declare 0.2.
+    for (const file of MANAGED_SKELETON_FILES) assert.doesNotMatch(readFileSync(join(skeletonDir(lang), file), 'utf8'), /\bv?0\.\d\b/, file);
+  });
+
+  // Section 5.2 of the format: a repair does not change generated.at, and a
+  // verified earlier than it stops counting, so a needless stamp undoes the
+  // owner's confirmation.
+  test(`${lang}: a link or format repair, and a review that changed nothing, keep the note's generated line`, () => {
+    const text = (file) => readFileSync(join(KIT_ROOT, 'lang', lang, file), 'utf8');
+    const repair = { en: /A link or format repair is not a change of content: the note keeps the `generated:` line it has\./, 'pt-BR': /Conserto de link ou de formato não é mudança de conteúdo: a nota fica com a linha `generated:` que já tem\./ }[lang];
+    for (const file of ['prompts/curate.md', 'prompts/intraday.md', 'prompts/briefing.md', 'skills/curate-session.md']) assert.match(text(file), repair, file);
+    const review = { en: /When you only checked the note and nothing in it changed, leave `generated` as it is/, 'pt-BR': /Quando você só conferiu a nota e nada nela mudou, deixe o `generated` como está/ }[lang];
+    assert.match(text('skills/review-stale.md'), review);
+  });
+
   test(`${lang}: the agent contract states its four rules, and CLAUDE.md points to it`, () => {
     const defaults = readDefaults(lang);
     const agents = readFileSync(join(skeletonDir(lang), 'AGENTS.md'), 'utf8');

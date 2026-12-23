@@ -60,16 +60,12 @@ working out whether something is late.
 | The network check | `network` in `last-run.json`: a check that answered on its first try in under the minimum wait (`did_not_wait`, with the milliseconds) and may not wait for a connection |
 | Sources behind | the mark in `watermark.json` of each source a round reads (none with `curate.enabled` false) against yesterday in the vault's zone: a source more than one day behind says how many days are not curated and that the next rounds read them (one day behind is a normal morning) |
 | Open pull requests | `gh api --paginate` over the repository's open pull requests, every page, with no cap; `gh` absent, failing or printing something else gives "not known" and the reason, never an empty list |
-| Notes past their `stale_after` | the same files `validate` judges; a plain date is due on that day in the vault's zone, a date and time with an offset at that instant; a note that cannot be read is named as not verified |
+| Notes past their `stale_after` | the same files `validate` judges; a plain date is due at the start of that day in UTC, as `validate` reads it, a date and time with an offset at that instant; a note that cannot be read is named as not verified |
 | Pending items by deadline | the tables `briefing.pending` names (below) |
 | Git | the branch, how many paths the working tree changes, and how far the default branch is behind and ahead of its remote branch as of the last fetch: the briefing never fetches |
 | The vault lock | free, or held by which command |
 | The legacy lock | only when `machine.json` sets `paths.legacy_lock`: held by another process (a writer started now is postponed), free, or unusable with the writers' own refusal; probed without waiting, never created, never reported free while another process holds it |
 | The question queue | open, escalated and due for archiving, and every line that cannot be read (below) |
-
-On the one day a plain `stale_after` falls due, `validate` (which reads a plain date as
-midnight UTC) and the briefing (which reads it in the vault's zone) can disagree for a few
-hours. The briefing states only its own verdict.
 
 ### Pending tables and deadlines
 

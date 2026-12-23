@@ -7,7 +7,7 @@ Names of people, companies and tools were removed on purpose.
 
 Seventy three lessons were extracted from the original vault, written up as seventy
 two entries: the four day curation outage of September 2026 produced two lessons about
-the same incident and is written up once, under 13/09/2026. Seventeen entries were added
+the same incident and is written up once, under 13/09/2026. Eighteen entries were added
 since, each dated: the leak gate that blocked its own release tag (18/09/2026), the
 selection of transcripts by modification time (24/09/2026), the settings a headless
 run inherits (24/09/2026), which the kit's own build produced, the round that took its
@@ -25,11 +25,33 @@ fires on resume whatever `Persistent=` says (09/10/2026), the minutes of a commi
 that lived in a shared folder no door reached (09/10/2026) and, found by an audit of
 that vault, a key written eighteen times in a note's frontmatter that every check read
 as once (11/11/2026), and, found probing the connector before designing the meeting
-routine, the sign-in of the CLI that cannot read Claude Meetings (02/12/2026). Eighty nine
-entries follow. Where a lesson carries no date of its own,
+routine, the sign-in of the CLI that cannot read Claude Meetings (02/12/2026), and, found
+while moving the kit to v0.3 of the format, the templates that were not valid YAML
+(23/12/2026). Ninety entries follow. Where a lesson carries no date of its own,
 the entry says "Undated" and explains why.
 
 ## Format and links
+
+### 23/12/2026: the shipped templates were not valid YAML, and validate passed them
+**What happened.** Seven files per language that `init` writes, the six templates and the
+response guidelines, had a `description` with a colon and a space in it and no quotes
+(`description: <One sentence: what was decided and why.>`). YAML does not allow that, so a
+reader that parses YAML loses the whole frontmatter block, `type` included. The kit's own
+readers take everything after the first colon of a line, so they read the value, and
+`validate` called every vault made from those templates conformant.
+**Rule.** An unquoted value that holds a colon followed by a space, or that ends in a colon,
+breaks conformance and fails the run under every `validate.fail_on`, templates included, and
+what tells an agent to write a note tells it to quote such a value. The rule judges only
+the colon: a plain value that starts with `*`, `@`, a backtick or `%`, or an unescaped double
+quote inside a quoted value, is invalid YAML too, and still passes the kit while it fails the
+format's official validator.
+**Where it lives in brain-kit.** `yaml-plain-colon` in `src/rules/spec.mjs`, on `plainColons`
+in `src/frontmatter.mjs`; both skeletons and the example vault, in quotes; the round's, the
+meeting routine's and the briefing's prompts, the `curate-session` and `review-stale` skills
+and the vault's `CONVENTIONS.md`, in both languages;
+`test/incidents/2026-12-23-unquoted-colon-frontmatter.test.mjs`. `update` does not repair a
+vault made before, because those seven files belong to the person ([guide.md](guide.md),
+"Moving a vault from OKF v0.2 to v0.3") (Phase 5).
 
 ### 11/11/2026: a key written eighteen times was read as once
 **What happened.** An audit found five notes of the original vault with the
@@ -187,12 +209,13 @@ adopter.
 **Where it lives in brain-kit.** `brain-kit validate`, with two rulers that never
 share a badge: the specification ruler is fixed in code and cites the section it
 reads, and the house ruler is driven entirely by the vault's own config.
-`stale_after` is settled by the format itself, not by a setting: section 5 says
-every timestamp-valued key is an ISO 8601 datetime with an explicit UTC offset,
-so a plain date is a finding, at `should` level, citing section 5.5. A vault
-still mid-migration off plain dates declares that with
-`validate.timestamp_deviation: "allow"`, which marks those four timestamp-form
-findings as warnings and can never touch a `must`. An earlier version of this
+`stale_after` is settled by the format itself, not by a setting. Under v0.2 a
+plain date was a finding, at `should` level; section 5 of v0.3 accepts a plain
+date as well, as the start of that day in UTC, and since 23/12/2026 so does the
+ruler. `generated.at` and `verified[].at` keep the finding, because the format
+recommends the full form there, and a vault that writes them as plain dates
+declares it with `validate.timestamp_deviation: "allow"`, which marks the
+timestamp-form findings as warnings and can never touch a `must`. An earlier version of this
 document offered `validate.stale_after_format` here instead: that setting was
 read by no code, and it promised exactly the leniency this slice removed.
 

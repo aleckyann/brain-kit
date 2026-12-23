@@ -158,11 +158,11 @@ nas [configurações de privacidade](https://claude.ai/settings/data-privacy-con
 
 ## Em que pé está
 
-<!-- status-reviewed: 0.2.0 -->
+<!-- status-reviewed: 0.3.0 -->
 
 O kit está em construção, mas o vault de referência, usado todo dia, já roda pelo kit, e desde
 01/10/2026 também o curador agendado e o briefing. Cada versão é uma tag do git (um marcador de
-versão). A tag mais recente é a `v0.2.0`. O passo 1 é o caminho indicado, porque instala o kit e o
+versão). A tag mais recente é a `v0.3.0`. O passo 1 é o caminho indicado, porque instala o kit e o
 plugin juntos, na mesma versão, a partir da tag mais recente (no npm, `second-brain-kit`, a mais nova
 ainda é a 0.1.0). Uma pessoa de fora fez o caminho pela primeira vez em 05/10/2026, no Windows, e o
 que ela achou a 0.1.1 corrigiu: você estaria entre os primeiros. Se travar, [abra uma issue](https://github.com/aleckyann/brain-kit/issues) com a mensagem
@@ -336,7 +336,7 @@ a uma, apague a pasta `brain-kit` que a primeira linha baixou, se ela ainda exis
 trecho reaproveita essa cópia velha e instala a versão velha), cole o trecho do passo 1 de novo,
 registre a versão nova no Claude Code com `claude plugin update brain-kit@brain-kit` e abra o
 Claude Code de novo. As pastas das versões antigas em `~/.local/share/brain-kit/` não são mais
-usadas e podem ser apagadas; a mais nova não.
+usadas e podem ser apagadas; a mais nova não. Um vault criado pela 0.2.0 ou antes ainda pede [estes passos](docs/guia.md#passando-um-vault-do-okf-v02-para-o-v03).
 
 ## Quer mais?
 

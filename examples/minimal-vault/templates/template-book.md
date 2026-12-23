@@ -1,7 +1,7 @@
 ---
 type: book
 title: <Book title>
-description: <One sentence: what the book argues and what the owner took from it.>
+description: "<One sentence: what the book argues and what the owner took from it.>"
 author: <Author>
 language: <Language>
 generated:

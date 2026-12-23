@@ -1,7 +1,8 @@
 # brain-kit
 
-brain-kit keeps a second brain in plain markdown (text files), in the Open Knowledge Format
-(OKF) v0.2: an AI agent reads it through an index and feeds it every day from your own work
+brain-kit keeps a second brain in plain markdown (text files), in the
+[Open Knowledge Format](https://github.com/open-knowledge-format/open-knowledge-format)
+(OKF) v0.3: an AI agent reads it through an index and feeds it every day from your own work
 (your Claude Code sessions, your calendar, your meeting notes). The agent only changes the
 brain through a pull request, a change request that you read on GitHub, and your merge, the
 click that approves the request, is the approval and the verification.
@@ -327,6 +328,29 @@ first round", and has the
 [details of the second machine](scheduling.md#the-same-vault-on-a-second-machine),
 including how to move the rounds from one machine to the other.
 
+## Moving a vault from OKF v0.2 to v0.3
+
+This kit judges every vault against v0.3 of the format and still accepts one that declares
+0.2, so you choose when to change the version. What it asks at once, of any vault an earlier
+kit created, is quotes: step 2 is not optional.
+
+1. Install the new kit everywhere it runs for this vault, the vault's CI included. An earlier
+   kit refuses a configuration that says `"0.3"`.
+2. In the vault, run `brain-kit update`, which refreshes `AGENTS.md` and `CONVENTIONS.md`, and
+   then `brain-kit validate`. Under `yaml-plain-colon` it names each unquoted value that holds a
+   colon followed by a space, or that ends in a colon, which is not valid YAML. Earlier kits
+   wrote seven of them: the `description` of the six templates in `templates/` and of
+   `core/response-guidelines.md`. Those files are yours from the day `init` wrote them, so
+   `update` never changes them: put each value `validate` names in quotes by hand, with any
+   double quote inside it written `\"`. Until you do, `propose` and the push gate refuse. To
+   avoid that, quote those seven, and any other note written that way, and merge them before
+   step 1: the 0.2.0 kit accepts the quotes.
+3. Change `okf_version` to `"0.3"` in `brain-kit.config.json` and in the root `index.md`, both in
+   the same pull request: `validate` reports the two when they differ.
+4. If the configuration has `validate.timestamp_deviation: "allow"` only because notes write
+   `stale_after` as a plain date, take it out: v0.3 accepts a plain date there. A plain date in
+   `generated.at` or in `verified` still needs it.
+
 ## What is in the repository
 
 brain-kit is one repository that is meant to be, at the same time:
@@ -428,9 +452,10 @@ names the command that fixes it. By default the output shows only the warnings a
 failures, with a count of the `ok` lines; `--verbose` lists them all, and so does
 `--only <id,...>` for the checks it names.
 
-`validate` checks the vault against OKF v0.2 and reports two rulers apart: the format's
-own conformance, and the vault's house rules, which are stricter on purpose. A vault can
-conform to the format and still depart from its own rules, and the report says which is
+`validate` checks the vault against OKF v0.3 (a vault that declares 0.2 is accepted too, see
+[Moving a vault from OKF v0.2 to v0.3](#moving-a-vault-from-okf-v02-to-v03)) and reports two
+rulers apart: the format's own conformance, and the vault's house rules, which are stricter on
+purpose. A vault can conform to the format and still depart from its own rules, and the report says which is
 which. `--json` gives machine-readable output and `--only-problems` leaves out the groups
 that found nothing.
 
@@ -682,7 +707,7 @@ marketplace. Inside a vault:
 
 ## Status
 
-<!-- status-reviewed: 0.2.0 -->
+<!-- status-reviewed: 0.3.0 -->
 
 | Phase | Content | State |
 |---|---|---|
@@ -691,13 +716,13 @@ marketplace. Inside a vault:
 | 2 | Scheduled curator over local transcripts, scheduler templates | done |
 | 3 | Calendar and meeting-notes sources (best effort by design) | done |
 | 4 | Morning briefing | done |
-| 5 | Migration of the original vault onto the kit | in progress. Done: 5a (what a migrating vault needs, since 0.0.2); the vault's scheduled curator moved from its legacy scripts to the kit on 01/10/2026 (a systemd user timer at 09:30 with retries at 14:00 and 20:00, the legacy timer disabled) and its first real rounds were supervised; the model reads a text digest of each transcript (0.0.5); the morning briefing runs as a desktop application task and ran for the first time on 01/10/2026, and since 0.0.6 the curator recognizes its session through the envelope the application wraps around the task's prompt. Since 0.0.10 what the curator records is a setting of the kit, and by default it records everything, personal and sensitive information included. Open for the exit of the phase: five curator rounds and three briefings without an unexplained failure, the cleanup of the legacy scripts after seven stable days, and the first `verify` on the vault. What the vault's rounds met from 30/09 to 09/10/2026, 0.1.2 answered: an orphaned git index lock and the CLI's launcher stub, which a round now repairs on its own, a network not yet back when the machine woke and a spent usage limit, which it now names, and minutes in a shared folder no door reached, which it now reads. 0.2.0 added, all off until the vault's configuration turns them on: `land`, which merges record pull requests once checks pass, the daily round's optional kit worktree, and the meeting routine as a desktop application task (the CLI's sign-in cannot read Claude Meetings); the one change every vault gets is the round waiting up to 150 seconds for a lock another kit command holds |
+| 5 | Migration of the original vault onto the kit | in progress. Done: 5a (what a migrating vault needs, since 0.0.2); the vault's scheduled curator moved from its legacy scripts to the kit on 01/10/2026 (a systemd user timer at 09:30 with retries at 14:00 and 20:00, the legacy timer disabled) and its first real rounds were supervised; the model reads a text digest of each transcript (0.0.5); the morning briefing runs as a desktop application task and ran for the first time on 01/10/2026, and since 0.0.6 the curator recognizes its session through the envelope the application wraps around the task's prompt. Since 0.0.10 what the curator records is a setting of the kit, and by default it records everything, personal and sensitive information included. Open for the exit of the phase: five curator rounds and three briefings without an unexplained failure, the cleanup of the legacy scripts after seven stable days, and the first `verify` on the vault. What the vault's rounds met from 30/09 to 09/10/2026, 0.1.2 answered: an orphaned git index lock and the CLI's launcher stub, which a round now repairs on its own, a network not yet back when the machine woke and a spent usage limit, which it now names, and minutes in a shared folder no door reached, which it now reads. 0.2.0 added, all off until the vault's configuration turns them on: `land`, which merges record pull requests once checks pass, the daily round's optional kit worktree, and the meeting routine as a desktop application task (the CLI's sign-in cannot read Claude Meetings); the one change every vault gets is the round waiting up to 150 seconds for a lock another kit command holds. 0.3.0 moved the kit to OKF v0.3, with 0.2 vaults still accepted |
 | 6 | 0.1.0 release on npm | 0.1.0 published on npm on 02/10/2026, by the owner's decision, before an external adopter's run; what that run and the exit of Phase 5 find ships as 0.1.x. Done before it: `docs/incident-response.md`, `examples/minimal-vault`, two walkthroughs on a clean machine by an agent playing a first-time user, not a person (the first found the gaps between `init` and the first pull request, which 0.0.8 closed; the second followed only the Portuguese README, reached the first pull request, and found what 0.0.9 closed: a README for someone who is not a developer, a Node older than the minimum, a `doctor` that checked nothing before the first vault, and a vault's project that only worked on the machine that made it), the supported Node set at 22 (0.0.9), and a GitHub Release with the CHANGELOG text for every tag. Done since: on 05/10/2026 the first person from outside took the path, on Windows 10, from `init` to four merged pull requests, with the plugin and its hooks working, untimed; what that run found (Windows, long sessions and, in CI, the push gate on macOS) 0.1.1 fixed. Open: a timed run by an external adopter, a person who is not the maintainer (the 0.1.0 criterion: from a clean machine to a validated vault, the plugin installed, the hook active and a first pull request in under 30 minutes by the adopter's own clock; the README's estimate, with the reading, is about 35, and no person has timed the path yet), and the exit of Phase 5 |
 | 7 | Other forges, other harnesses, more sources, each only when a second real case needs it | planned |
 
-The latest tag is `v0.2.0`. Every version from 0.0.2 on is a git tag, and 0.1.0 is also the
-first on npm (`second-brain-kit`) since the Phase 0 skeleton 0.0.1; 0.1.1, 0.1.2 and 0.2.0 are not on
-npm yet, and the README's step 1 installs the latest from its tag.
+The latest tag is `v0.3.0`. Every version from 0.0.2 on is a git tag, and 0.1.0 is also the
+first on npm (`second-brain-kit`) since the Phase 0 skeleton 0.0.1; 0.1.1, 0.1.2, 0.2.0 and 0.3.0 are
+not on npm yet, and the README's step 1 installs the latest from its tag.
 
 The kit is under construction. Phase 1 is complete: the validator, the linter, the push
 gates, `init`, `init --adopt`, `update`, `doctor`, the pull request loop (`sync`, `propose`,

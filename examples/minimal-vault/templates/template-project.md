@@ -1,7 +1,7 @@
 ---
 type: project
 title: <Project name>
-description: <One sentence: what this project delivers and for whom.>
+description: "<One sentence: what this project delivers and for whom.>"
 stage: idea
 generated:
   by: <actor>

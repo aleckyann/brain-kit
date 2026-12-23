@@ -4,11 +4,12 @@ import { run } from '../exec.mjs';
 import { localGitVarNames, withoutLocalGitVars } from '../git-env.mjs';
 import { KIT_ROOT } from '../version.mjs';
 import { SUPPORTED_LANGS } from '../lang.mjs';
-import { CONFIG_FILENAME, MACHINE_ONLY_KEYS } from '../config.mjs';
+import { CONFIG_FILENAME, MACHINE_ONLY_KEYS, okfVersions } from '../config.mjs';
 import { ALWAYS_IGNORED, findVaultRoot, hasDotSegment, isUnderPath } from '../vault.mjs';
 import { readList, readMapping, readScalar, splitFrontmatter } from '../frontmatter.mjs';
 import { DAYS_IN_MONTH, isLeapYear, isValidCalendarDate, isValidIsoDate } from '../dates.mjs';
 import { stripCode } from '../markdown.mjs';
+import { readVerifiedEvents } from '../rules/spec.mjs';
 import { DEFAULT_CONFIDENTIAL_FIELD, LINT_RULES, findFirstTableHeader } from '../rules/lint.mjs';
 import { isMarkdown, makeReadFile } from '../commands/validate.mjs';
 import { MANIFEST_PATH, serializeManifest } from '../manifest.mjs';
@@ -47,7 +48,8 @@ import { writeNew } from './skeleton.mjs';
 // whatever values a vault gives them. `status` is the format's lifecycle
 // field, judged by the specification ruler.
 const FORMAT_KEYS = Object.freeze([
-  'type', 'title', 'description', 'tags', 'generated', 'status', 'stale_after', 'sources', 'verified', 'okf_version',
+  'type', 'title', 'description', 'tags', 'generated', 'status', 'superseded_by', 'stale_after',
+  'sources', 'usage_window', 'verified', 'resource', 'okf_version',
 ]);
 
 // What an enum value looks like: one token of letters, digits, dots,
@@ -209,6 +211,13 @@ export function inferConfig(root, { lang, env = process.env, files: listed = nul
     const value = readScalar(parsed.get(file), 'type');
     return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
   };
+
+  // --- the version of the format, from the root index ----------------------
+  const version = markdown.includes('index.md') ? readScalar(splitFrontmatter(readFile('index.md')).frontmatter, 'okf_version') : null;
+  if (okfVersions().includes(version) && version !== defaults.okf_version) {
+    config.okf_version = version;
+    notes.push({ messageKey: 'adopt.note.okf_version', params: { version, default: defaults.okf_version } });
+  }
 
   // --- collections and domains, from the first-level folders ---------------
   const folders = new Map();
@@ -435,7 +444,7 @@ export function inferConfig(root, { lang, env = process.env, files: listed = nul
     }
   }
 
-  // --- the stale policy, and plain dates -----------------------------------
+  // --- the stale policy, and a plain date in generated.at or verified[].at ---
   const offsets = new Map();
   let plainDates = 0;
   for (const file of learnFrom) {
@@ -443,7 +452,8 @@ export function inferConfig(root, { lang, env = process.env, files: listed = nul
     const staleAfter = readScalar(frontmatter, 'stale_after');
     const generated = readMapping(frontmatter, 'generated');
     const at = generated && typeof generated.at === 'string' ? generated.at : null;
-    if ((typeof staleAfter === 'string' && isValidIsoDate(staleAfter)) || (at !== null && isValidIsoDate(at))) plainDates++;
+    const stamps = [at, ...(readVerifiedEvents(frontmatter) ?? []).map((event) => event.at)];
+    if (stamps.some((stamp) => typeof stamp === 'string' && isValidIsoDate(stamp))) plainDates++;
     if (typeof staleAfter !== 'string' || at === null) continue;
     const parts = file.split('/');
     if (parts.length < 2) continue;

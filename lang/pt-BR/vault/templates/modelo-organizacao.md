@@ -1,7 +1,7 @@
 ---
 type: organization
 title: <Nome da organização>
-description: <Uma frase: o que é esta organização e como ela se relaciona com o dono.>
+description: "<Uma frase: o que é esta organização e como ela se relaciona com o dono.>"
 generated:
   by: <ator>
   at: 2026-09-22T00:00:00+00:00

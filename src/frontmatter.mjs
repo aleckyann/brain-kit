@@ -281,9 +281,21 @@ function stripTrailingComment(rawHead) {
     if (!commentInTail) return withoutLeadingSpace.trim();
     return (withoutLeadingSpace.slice(0, closeIndex + 1) + afterQuote.slice(0, commentInTail.index)).trim();
   }
-  const commentStart = /[ \t]#/.exec(withoutLeadingSpace);
+  const commentStart = /[ \t]#/.exec(rawHead); // the raw head: a comment may be all there is
   if (!commentStart) return rawHead.trim();
-  return withoutLeadingSpace.slice(0, commentStart.index).trim();
+  return rawHead.slice(0, commentStart.index).trim();
+}
+
+// A value the format reads as an absent key: "A null value, an empty
+// string, and an empty list are the same as an absent key." (section 11.2)
+// shortcut: a quoted "null" counts as one too, since readScalar drops the
+// quotes; tell them apart once a vault needs that word as a value.
+export const EMPTY_VALUE = /^(?:\[[ \t]*\]|~|null|Null|NULL)$/;
+
+export function isBlank(value) {
+  if (value === undefined || value === null) return true;
+  const text = String(value).trim();
+  return text === '' || EMPTY_VALUE.test(text);
 }
 
 // Collects the lines that belong to the indented block following the line
@@ -661,6 +673,71 @@ export function repeatedKeys(frontmatter) {
   return [...seen].filter(([, lines]) => lines.length > 1).map(([key, lines]) => ({ key, lines }));
 }
 
+// --- plainColons ----------------------------------------------------------------
+
+// The fields whose unquoted value holds a colon YAML reads as a second key
+// separator (one followed by a blank, or ending the value), each as { key,
+// line }, `line` 1-based in the WHOLE file. Such a block does not parse at
+// all, though every reader above still hands the value back. Judged: the
+// key lines at column 0, and the field lines under one with nothing on its
+// own line. Calling a valid block broken is worse than a miss, so whatever
+// may be the inside of another value is passed over: a block scalar's
+// content, and everything after a line that leaves a value open or has a
+// shape not followed here, until the next column-0 key.
+export function plainColons(frontmatter) {
+  const found = [];
+  let nested = false; // under a top-level key with nothing on its own line
+  let scalarIndent = Infinity; // lines indented deeper than this are a block scalar's content
+  for (const [index, line] of (frontmatter ?? '').split('\n').entries()) {
+    let column = indentOf(line);
+    let text = line.slice(column);
+    if (text === '' || text.startsWith('#')) continue;
+    const topLevel = column === 0 && !isEntryMarker(text);
+    if (topLevel && text.startsWith('{')) return found; // the whole block is one inline mapping
+    if (!topLevel && (!nested || column > scalarIndent)) continue;
+    scalarIndent = Infinity;
+
+    let owner = 0; // the column a block scalar opened on this line must be indented past
+    while (isEntryMarker(text)) {
+      owner = column;
+      column += text.length - afterMarker(text).length;
+      text = afterMarker(text);
+    }
+    text = text.replace(NODE_PROPERTIES, '');
+    const explicit = /^[?:](?:[ \t]|$)/.test(text); // "? key" and ": value", not followed
+    let key = explicit || /^[{[]/.test(text) ? null : topLevelKey(text);
+    // A colon after " #" is in a comment, and one after an escaped quote is in the quoted text.
+    if (key !== null && /[ \t]#|\\$/.test(key.name)) key = null;
+    if (key !== null) owner = column;
+    // Blanks are spaces and tabs only: trim() would also drop a no-break space, which YAML keeps.
+    const value = (key === null ? text : key.rest).replace(/^[ \t]+/, '');
+    const separator = /:(?:[ \t]|$)/.test(value.replace(/[ \t]#[^]*/, ''));
+
+    if (topLevel) nested = key !== null && (value === '' || value.startsWith('#'));
+    const opened = value.replace(NODE_PROPERTIES, '');
+    if (explicit || (key === null && separator && !/^["'{[]/.test(text))) nested = false;
+    else if (/^[|>]/.test(opened)) scalarIndent = owner;
+    else if (!endsOnItsLine(opened)) nested = false;
+
+    if (key !== null && separator && !/^["'{[|>&*!#]/.test(value)) found.push({ key: key.name, line: index + 2 });
+  }
+  return found;
+}
+
+// Whether a value that opens with a quote, a brace or a bracket surely ends
+// on its line, with nothing after it but blanks (or, after a quote, a
+// comment). An inline collection holding a quote, a "#" or a backslash is
+// answered no: any of them may hide the character that closes it.
+function endsOnItsLine(value) {
+  if (/^["']/.test(value)) {
+    const close = closingQuoteIndex(value);
+    return close !== -1 && /^[ \t]*(?:[ \t]#[^]*)?$/.test(value.slice(close + 1));
+  }
+  if (!/^[{[]/.test(value)) return true;
+  const close = findMatchingClose(value, value[0], value[0] === '{' ? '}' : ']');
+  return close !== -1 && !/["'#\\]/.test(value) && /^[ \t]*$/.test(value.slice(close + 1));
+}
+
 // --- danglingItems ------------------------------------------------------------
 
 // Why a reader declined one shape, named precisely enough to act on:
@@ -773,10 +850,8 @@ function groupItems(block) {
 const NODE_PROPERTIES = /^(?:[&!]\S*(?:[ \t]+|$))+/;
 
 // What a key line holds once its trailing comment and any leading node
-// properties are set aside. A line whose only content is a comment
-// ("key: # note") holds nothing: stripTrailingComment leaves a comment
-// that opens the value untouched, since a "#" right after the colon has
-// no whitespace before it inside the value itself.
+// properties are set aside. A "#" right after the colon ("key:#") has no
+// whitespace before it, so stripTrailingComment leaves it in place.
 function keyLineValue(rawHead) {
   const value = stripTrailingComment(rawHead).replace(NODE_PROPERTIES, '');
   return value.startsWith('#') ? '' : value;

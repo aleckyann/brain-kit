@@ -234,7 +234,7 @@
 // config.lang.
 import { posix } from 'node:path';
 import { isValidIsoDate } from '../dates.mjs';
-import { danglingItems, frontmatterKeyLine, readEntries, readList, readMapping, readScalar, splitFrontmatter } from '../frontmatter.mjs';
+import { danglingItems, frontmatterKeyLine, isBlank, readEntries, readList, readMapping, readScalar, splitFrontmatter } from '../frontmatter.mjs';
 import { stripCode } from '../markdown.mjs';
 // Two helpers, no walk. src/vault.mjs owns what a vault path IS: whether
 // one lies under a directory, and whether one names something that exists.
@@ -247,10 +247,6 @@ const RESERVED_FILENAMES = Object.freeze(['index.md', 'log.md']);
 
 function isReserved(file) {
   return RESERVED_FILENAMES.includes(posix.basename(file));
-}
-
-function isBlank(value) {
-  return value === undefined || value === null || String(value).trim() === '';
 }
 
 // Classifies a value already known to be a collection (an array from
@@ -310,7 +306,7 @@ function classifyField(frontmatter, key) {
   const list = readList(frontmatter, key);
   if (list !== null && list !== undefined) return classifyCollection(list);
 
-  if (typeof scalar === 'string') return { state: scalar.trim() === '' ? 'blank' : 'present' };
+  if (typeof scalar === 'string') return { state: isBlank(scalar) ? 'blank' : 'present' };
 
   // scalar === undefined and neither flow-collection reader recognised
   // the shape either: try readEntries for the one remaining collection
@@ -741,10 +737,6 @@ function isExternalLink(target) {
   return SCHEME_PATTERN.test(target) || target.startsWith('//');
 }
 
-function isFragmentOnly(target) {
-  return target.startsWith('#');
-}
-
 function splitFragment(target) {
   const index = target.indexOf('#');
   return index === -1 ? [target, ''] : [target.slice(0, index), target.slice(index + 1)];
@@ -818,6 +810,15 @@ export function resolveLinkPath(file, pathPart) {
   return normalized;
 }
 
+// The path a target names, with no fragment or query string and its
+// percent-escapes decoded, or null when it names none (a URL, a fragment
+// alone).
+function internalPathPart(target) {
+  if (isExternalLink(target)) return null;
+  const pathPart = decodePathSafely(stripQueryString(splitFragment(target)[0]));
+  return pathPart === '' ? null : pathPart;
+}
+
 // Iterates every internal (non-external, non-fragment-only) link target
 // in `file`'s body, already stripped of fenced and inline code, handing
 // each to `visit(target, pathPart, fileLine)`. `pathPart` has already
@@ -842,10 +843,8 @@ export function forEachInternalLink(file, context, visit) {
   for (const { target, lineIndex } of scanLinks(stripped)) {
     const parsed = parseLinkTarget(target);
     if (parsed === null) continue; // not a valid link destination in this markup at all: not a link
-    if (isExternalLink(parsed) || isFragmentOnly(parsed)) continue;
-    const [rawPathPart] = splitFragment(parsed);
-    const pathPart = decodePathSafely(stripQueryString(rawPathPart));
-    if (pathPart === '') continue;
+    const pathPart = internalPathPart(parsed);
+    if (pathPart === null) continue;
     visit(target, pathPart, prefixLineCount + lineIndex);
   }
 }
@@ -923,15 +922,14 @@ const linkStyle = {
 //
 // Why this rule is configurable, and why it is still on by default.
 //
-// The Open Knowledge Format tells a CONSUMER to tolerate a broken link,
-// twice and in MUST language. Section 6.1: "Consumers MUST tolerate
-// broken links: a link whose target does not exist in the bundle is not
-// malformed; it may simply represent not-yet-written knowledge." Section
-// 11 lists "Broken cross-links" among the things a consumer "MUST NOT
-// reject a bundle because of". This rule was hard-coded on, under a
-// heading saying the vault departs from rules it declared, in a module
-// whose own header promises that every setting comes from the config. All
-// three of those were false at once, which is how a rule the format
+// The Open Knowledge Format tells a CONSUMER to accept a broken link,
+// twice and in MUST language. Section 6.1: "Consumers MUST accept broken
+// links. A link whose target is not in the bundle is not malformed. It can
+// be knowledge that nobody has written yet." Section 11.2 lists broken
+// links among the things consumers must not reject a bundle over. This
+// rule was hard-coded on, under a heading saying the vault departs from
+// rules it declared, in a module whose own header promises that every
+// setting comes from the config. All three of those were false at once, which is how a rule the format
 // explicitly tolerates came to be the single most likely way this tool
 // tells a person something untrue about their own vault.
 //
@@ -970,6 +968,10 @@ const linkStyle = {
 //   (src/file-set.mjs), and the same sentence names that reason too: the
 //   link works on the owner's disk and breaks for everyone the push
 //   reaches.
+//
+// `superseded_by` (section 5.4) is judged with the body's links: section 6
+// resolves both the same way, and a replacement that is not there sends a
+// reader nowhere.
 
 const linkTargetExists = {
   id: 'link-target-exists',
@@ -978,7 +980,7 @@ const linkTargetExists = {
     if (setting !== 'report') return [];
     const findings = [];
     for (const file of files) {
-      forEachInternalLink(file, context, (target, pathPart, line) => {
+      const judge = (target, pathPart, line) => {
         const resolved = resolveLinkPath(file, pathPart);
         const state = classifyTargetPath(context.root, resolved, context.all);
         if (state === 'in-walk' || state === 'directory') return;
@@ -1000,7 +1002,12 @@ const linkTargetExists = {
           messageKey: 'house.link_target_exists.broken',
           params: { target, resolved },
         });
-      });
+      };
+      const { frontmatter } = splitFrontmatter(context.readFile(file));
+      const supersededBy = readScalar(frontmatter, 'superseded_by');
+      const pathPart = isBlank(supersededBy) ? null : internalPathPart(supersededBy);
+      if (pathPart !== null) judge(supersededBy, pathPart, frontmatterKeyLine(frontmatter, 'superseded_by'));
+      forEachInternalLink(file, context, judge);
     }
     return findings;
   },

@@ -132,8 +132,6 @@ function findingsOf(result) {
 
 // --- the main run, per fixture and language -----------------------------------
 
-const STALE_PT = ['pendencias/acompanhamentos.md', 'pessoas/bruno-costa.md', 'pessoas/carla-dias.md', 'pessoas/davi-eller.md', 'projetos/boletim.md', 'projetos/horta.md'];
-
 const CASES = [
   {
     fixture: 'en',
@@ -151,8 +149,8 @@ const CASES = [
     lang: 'pt-BR',
     exit: EXIT.OK,
     // The Portuguese fixture writes stale_after as a plain date, as many
-    // real vaults do: one should-level finding per note, each a warning.
-    validate: STALE_PT.map((file) => ['spec', 'stale-after-format', 'timestamp-form', file, true]),
+    // real vaults do: a valid timestamp of the format, so no finding.
+    validate: [],
   },
   {
     // A vault written in Portuguese, adopted by an English speaker: its
@@ -160,7 +158,7 @@ const CASES = [
     fixture: 'pt-BR',
     lang: 'en',
     exit: EXIT.OK,
-    validate: STALE_PT.map((file) => ['spec', 'stale-after-format', 'timestamp-form', file, true]),
+    validate: [],
   },
 ];
 
@@ -308,12 +306,12 @@ test('en fixture: collections, domains, per-type enums, tables, the log and the 
   assert.ok(!keysOf(notes).includes('adopt.note.confidential_field'), 'the field is already this language\'s');
 });
 
-test('pt-BR fixture: markers in three folders become three confidential directories, plain dates turn on the deviation, and disagreeing offsets keep the default', () => {
+test('pt-BR fixture: markers in three folders become three confidential directories, a plain stale_after leaves the deviation off, and disagreeing offsets keep the default', () => {
   const { config, notes } = inferConfig(join(FIXTURES, 'pt-BR'), { lang: 'pt-BR' });
   assert.deepEqual(config.privacy.confidential_dirs, ['pessoas/', 'projetos/', 'reunioes/']);
   assert.deepEqual(notes.find((n) => n.messageKey === 'adopt.note.confidential_dirs').params.added, ['projetos/', 'reunioes/']);
-  assert.equal(config.validate.timestamp_deviation, 'allow');
-  assert.equal(notes.find((n) => n.messageKey === 'adopt.note.plain_dates').params.count, 6);
+  assert.equal(config.validate.timestamp_deviation, 'forbid');
+  assert.ok(!keysOf(notes).includes('adopt.note.plain_dates'));
   assert.deepEqual(config.stale_policy.months, { 'pessoas/': 6, 'pendencias/': 3 });
   assert.deepEqual(notes.filter((n) => n.messageKey === 'adopt.note.stale_inconsistent').map((n) => n.params.dir), ['projetos/']);
   assert.deepEqual(Object.keys(config.frontmatter.extensions), ['confidencial', 'fase', 'vinculo']);
@@ -390,6 +388,25 @@ test('a field named like a machine-only setting is left undeclared, so the confi
   assert.equal(config.frontmatter.extensions.paths, undefined);
   assert.deepEqual(notes.filter((n) => n.messageKey === 'adopt.note.extension_reserved').map((n) => n.params.field), ['model', 'paths']);
   assert.deepEqual(validateConfig(completeDefaults(config, ANSWERS.en, { kitVersion: kitVersion() })), []);
+});
+
+test('the keys the format defines are never house extensions, superseded_by, resource and usage_window included', () => {
+  const root = tinyVault({ 'a/one.md': note('x', 'status: deprecated\nsuperseded_by: two.md\nresource: https://example.com/a\nusage_window: { from: 2026-06-01, to: 2026-06-30 }\n'), 'a/two.md': note('x') });
+  const { config, notes } = inferConfig(root, { lang: 'en' });
+  for (const key of ['superseded_by', 'resource', 'usage_window']) assert.equal(config.frontmatter.extensions[key], undefined, key);
+  assert.ok(!keysOf(notes).includes('adopt.note.extension_skipped'));
+});
+
+test('the okf_version the root index declares goes into the configuration, said when it is not the default; one the kit does not support, or none, leaves the default', () => {
+  const versionOf = (index) => inferConfig(tinyVault({ 'index.md': index, 'a/one.md': note('x') }), { lang: 'en' });
+  const standard = readDefaults('en').okf_version;
+  for (const version of ['0.2', '0.3']) {
+    const { config, notes } = versionOf(`---\nokf_version: "${version}"\n---\n# Notes\n`);
+    assert.equal(config.okf_version, version);
+    assert.deepEqual(notes.filter((n) => n.messageKey === 'adopt.note.okf_version').map((n) => n.params), version === standard ? [] : [{ version, default: standard }]);
+    assert.deepEqual(validateConfig(completeDefaults(config, ANSWERS.en, { kitVersion: kitVersion() })), []);
+  }
+  for (const index of ['---\nokf_version: "0.9"\n---\n# Notes\n', '# Notes\n']) assert.equal(versionOf(index).config.okf_version, standard);
 });
 
 test('a list-valued field is left undeclared, and said so', () => {
@@ -483,6 +500,13 @@ test('a folder whose notes agree on a whole-month offset sets it; one plain gene
   });
   const { config, notes } = inferConfig(root, { lang: 'en' });
   assert.equal(config.stale_policy.months['clients/'], 4);
+  assert.equal(config.validate.timestamp_deviation, 'allow');
+  assert.equal(notes.find((n) => n.messageKey === 'adopt.note.plain_dates').params.count, 1);
+});
+
+test('a plain date in verified[].at alone turns on the deviation, as one in generated.at does', () => {
+  const root = tinyVault({ 'misc/c.md': note('misc', 'verified: { by: human:ana, at: 2026-07-31 }\n', '2026-07-01T00:00:00+00:00') });
+  const { config, notes } = inferConfig(root, { lang: 'en' });
   assert.equal(config.validate.timestamp_deviation, 'allow');
   assert.equal(notes.find((n) => n.messageKey === 'adopt.note.plain_dates').params.count, 1);
 });

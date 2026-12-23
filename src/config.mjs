@@ -134,6 +134,11 @@ export function withoutRetiredPaths(machine) {
   return { ...machine, paths: kept };
 }
 
+// The versions of the format a configuration may name.
+export function okfVersions() {
+  return loadSchema('config.schema.json').properties.okf_version.enum;
+}
+
 // The machine file's schema, for a caller that needs to know which keys it
 // declares and their types (`machine set`), not only whether a value passes.
 export function machineSchema() {

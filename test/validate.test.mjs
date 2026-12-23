@@ -84,7 +84,7 @@ const CLEAN_PERSON = [
   '',
 ].join('\n');
 
-// One spec-must finding (type is missing) and one house finding
+// One spec-should finding (type is missing) and one house finding
 // (timestamp is forbidden by the default fixture config), and nothing
 // else: description and generated are both present and well formed, so
 // neither required-fields nor generated-actor has anything to add.
@@ -98,14 +98,15 @@ const BROKEN_PERSON = [
   '',
 ].join('\n');
 
-// Missing only its type, no forbidden field: used where a lone must
-// finding is wanted without a house finding riding along.
-const MISSING_TYPE_ONLY = [
+// A lone must finding, with no house finding riding along: the unquoted
+// colon in the description is not valid YAML.
+const NOT_YAML = [
   '---',
-  'description: a person missing its type, for the deviation test',
+  'type: person',
+  'description: an example person: not in quotes',
   'generated: { by: human:ana, at: 2026-09-18T09:30:00Z }',
   '---',
-  '# Missing type',
+  '# Not YAML',
   '',
 ].join('\n');
 
@@ -134,14 +135,14 @@ const FRESH_FUTURE = [
   '',
 ].join('\n');
 
-// stale_after as a plain date (no UTC offset): a should-level,
-// timestamp-deviation-eligible finding (spec.mjs's stale-after-format),
-// with no must finding riding along.
+// generated.at as a plain date (no UTC offset): a should-level,
+// timestamp-deviation-eligible finding (spec.mjs's generated-actor),
+// with no must finding riding along. stale_after is one too, and passes.
 const MIGRATING_DATE = [
   '---',
   'type: person',
   'description: a note mid migration off plain dates',
-  'generated: { by: human:ana, at: 2026-09-18T09:30:00Z }',
+  'generated: { by: human:ana, at: 2026-09-18 }',
   'stale_after: 2026-12-18',
   '---',
   '# Migrating',
@@ -271,8 +272,8 @@ test('a conforming vault exits 0 and says so', () => {
 
 // --- one spec finding and one house finding, each under its own heading ----
 
-test('a vault with one spec finding and one house finding exits 1 and names both under their own headings, in must, should, house order', () => {
-  const root = makeVault({ files: { 'index.md': INDEX, 'memory/log.md': CLEAN_LOG, 'people/broken.md': BROKEN_PERSON }, config: { lang: 'en' } });
+test('a vault with a must, a should and a house finding exits 1 and names each under its own heading, in must, should, house order', () => {
+  const root = makeVault({ files: { 'index.md': INDEX, 'memory/log.md': CLEAN_LOG, 'people/broken.md': BROKEN_PERSON, 'people/not-yaml.md': NOT_YAML }, config: { lang: 'en' } });
   const result = run([root]);
   assert.equal(result.status, EXIT.FAILURE);
 
@@ -282,8 +283,11 @@ test('a vault with one spec finding and one house finding exits 1 and names both
   assert.ok(mustAt >= 0 && shouldAt > mustAt && houseAt > shouldAt, result.stdout);
 
   const mustSection = result.stdout.slice(mustAt, shouldAt);
+  const shouldSection = result.stdout.slice(shouldAt, houseAt);
   const houseSection = result.stdout.slice(houseAt);
-  assert.match(mustSection, /people\/broken\.md[\d:-]*\s{2}type-required/);
+  assert.match(mustSection, /people\/not-yaml\.md:3 {2}yaml-plain-colon/);
+  assert.match(shouldSection, /people\/broken\.md[\d:-]*\s{2}type-required/);
+  assert.doesNotMatch(mustSection, /type-required/);
   assert.match(houseSection, /people\/broken\.md:[\d-]+ {2}forbidden-fields/);
   assert.doesNotMatch(mustSection, /forbidden-fields/);
   assert.doesNotMatch(houseSection, /type-required/);
@@ -332,13 +336,13 @@ test('--json prints one object with findings, stale, counts, parserLimits, block
 
   assert.doesNotThrow(() => JSON.parse(jsonResult.stdout));
   const parsed = JSON.parse(jsonResult.stdout);
-  assert.equal(parsed.counts.must, 1);
-  assert.equal(parsed.counts.should, 0);
+  assert.equal(parsed.counts.must, 0);
+  assert.equal(parsed.counts.should, 1);
   assert.equal(parsed.counts.house, 1);
   assert.equal(parsed.counts.unexpected, 0);
   assert.equal(parsed.blocking, true);
   assert.equal(parsed.findings.length, 2);
-  assert.ok(parsed.findings.some((f) => f.ruler === 'spec' && f.id === 'type-required' && f.level === 'must'));
+  assert.ok(parsed.findings.some((f) => f.ruler === 'spec' && f.id === 'type-required' && f.level === 'should'));
   assert.ok(parsed.findings.some((f) => f.ruler === 'house' && f.id === 'forbidden-fields'));
   assert.deepEqual(parsed.stale, []);
   assert.ok(Array.isArray(parsed.parserLimits) && parsed.parserLimits.length > 0);
@@ -400,13 +404,13 @@ test('--only-problems omits the clean groups; without it, a clean group is still
   const root = makeVault({ files: { 'index.md': INDEX, 'memory/log.md': CLEAN_LOG, 'people/broken.md': BROKEN_PERSON }, config: { lang: 'en' } });
 
   const full = run([root]);
-  assert.match(full.stdout, /Specification, should/);
+  assert.match(full.stdout, /Specification, must/);
   assert.match(full.stdout, /No findings in this group/);
 
   const onlyProblems = run([root, '--only-problems']);
   assert.equal(onlyProblems.status, EXIT.FAILURE);
-  assert.doesNotMatch(onlyProblems.stdout, /Specification, should/);
-  assert.match(onlyProblems.stdout, /Specification, must/);
+  assert.doesNotMatch(onlyProblems.stdout, /Specification, must/);
+  assert.match(onlyProblems.stdout, /Specification, should/);
   assert.match(onlyProblems.stdout, /House rules/);
 });
 
@@ -451,15 +455,15 @@ test('a must finding is untouched by timestamp_deviation "allow" even in the sam
       'index.md': INDEX,
       'memory/log.md': CLEAN_LOG,
       'people/migrating.md': MIGRATING_DATE,
-      'people/missing-type.md': MISSING_TYPE_ONLY,
+      'people/not-yaml.md': NOT_YAML,
     },
     config: { lang: 'en', validate: { timestamp_deviation: 'allow' } },
   });
   const result = run([root, '--json']);
   assert.equal(result.status, EXIT.FAILURE); // the must finding still counts
   const parsed = JSON.parse(result.stdout);
-  const must = parsed.findings.find((f) => f.id === 'type-required');
-  const should = parsed.findings.find((f) => f.id === 'stale-after-format');
+  const must = parsed.findings.find((f) => f.id === 'yaml-plain-colon');
+  const should = parsed.findings.find((f) => f.id === 'generated-actor');
   assert.ok(must, 'expected the must finding to survive');
   assert.equal(must.warning, undefined);
   assert.ok(should, 'expected the downgraded should finding to survive');
@@ -996,7 +1000,7 @@ test('the clean verdict does not claim "no departures" right below a stale note 
 // --- a "we could not read it" finding is never a conformance claim ----------
 //
 // The rulers get the two absences right and the command used to undo it
-// in the last inch. type-required is a `must` rule, so its
+// in the last inch. type-required was a `must` rule, so its
 // shape-readable finding (a legal YAML folded scalar, which
 // src/frontmatter.mjs's regular-expression readers declare they cannot
 // see) inherited `must` through runSpecRules' `partial.level ??
@@ -1028,14 +1032,14 @@ test('a finding that says only that a value\x27s shape could not be read never c
   assert.match(text, /PARSER_LIMITS/);
 
   // The paired positive, in the same shape, so this cannot pass against
-  // a stub that demotes everything: a genuinely absent type is still a
-  // must finding and still says the bundle is not conformant.
-  const absentRoot = makeVault({ files: { 'index.md': INDEX, 'memory/log.md': CLEAN_LOG, 'people/broken.md': MISSING_TYPE_ONLY }, config: { lang: 'en' } });
-  const absent = JSON.parse(run([absentRoot, '--json']).stdout);
-  assert.equal(absent.counts.must, 1);
-  assert.equal(absent.findings[0].level, 'must');
-  assert.equal(absent.findings[0].unreadable, false);
-  assert.match(run([absentRoot]).stdout, /Result: the vault is not conformant/);
+  // a stub that demotes everything: a value that really does not parse is
+  // a must finding and says the bundle is not conformant.
+  const brokenRoot = makeVault({ files: { 'index.md': INDEX, 'memory/log.md': CLEAN_LOG, 'people/broken.md': NOT_YAML }, config: { lang: 'en' } });
+  const broken = JSON.parse(run([brokenRoot, '--json']).stdout);
+  assert.equal(broken.counts.must, 1);
+  assert.equal(broken.findings[0].level, 'must');
+  assert.equal(broken.findings[0].unreadable, false);
+  assert.match(run([brokenRoot]).stdout, /Result: the vault is not conformant/);
 });
 
 // --- validate.fail_on: what actually fails the run --------------------------
@@ -1066,7 +1070,7 @@ test('validate.fail_on "must" lets a conformant vault reach exit 0 while still p
   const identical = makeVault({ files: houseOnly, config: { lang: 'en' } });
   assert.equal(run([identical]).status, EXIT.FAILURE, 'the identical vault under the default still fails, or this test would pass against a vault with no findings at all');
 
-  const nonConformant = makeVault({ files: { 'index.md': INDEX, 'memory/log.md': CLEAN_LOG, 'people/broken.md': MISSING_TYPE_ONLY }, config: { lang: 'en', validate: { fail_on: 'must' } } });
+  const nonConformant = makeVault({ files: { 'index.md': INDEX, 'memory/log.md': CLEAN_LOG, 'people/broken.md': NOT_YAML }, config: { lang: 'en', validate: { fail_on: 'must' } } });
   assert.equal(run([nonConformant]).status, EXIT.FAILURE, 'fail_on: must still fails on a must');
 });
 
@@ -1492,9 +1496,10 @@ test('listPublishable: a list without the vault\'s own index.md is not a list of
 // --- task 6 of slice 1C: the format's own section 5.2 example ---------------
 //
 // Section 5.2 of the Open Knowledge Format writes `verified` as a list of
-// inline mappings. The reader used to misread each entry, so validate
+// inline mappings (this is the v0.2 example, unquoted; v0.3 quotes the
+// values, and both are valid). The reader used to misread each entry, so validate
 // reported every conformant note written that way with its `by` and `at`
-// missing. The example is copied VERBATIM from the canonical SPEC.md,
+// missing. The example is copied VERBATIM from the v0.2 SPEC.md,
 // beside the block form of the same events; neither yields a finding.
 
 test('a note carrying the specification\'s own section 5.2 example, verbatim, and one carrying the block form of it, both pass with no finding', () => {

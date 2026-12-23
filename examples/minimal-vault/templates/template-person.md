@@ -1,7 +1,7 @@
 ---
 type: person
 title: <Full name>
-description: <One sentence: who this person is and why they matter to the owner.>
+description: "<One sentence: who this person is and why they matter to the owner.>"
 generated:
   by: <actor>
   at: 2026-10-01T12:46:59+00:00

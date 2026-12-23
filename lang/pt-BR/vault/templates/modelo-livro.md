@@ -1,7 +1,7 @@
 ---
 type: book
 title: <Título do livro>
-description: <Uma frase: o que o livro defende e o que o dono tirou dele.>
+description: "<Uma frase: o que o livro defende e o que o dono tirou dele.>"
 autor: <Autor>
 idioma: <Idioma>
 generated:

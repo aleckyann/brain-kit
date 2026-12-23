@@ -9,7 +9,7 @@
     "$schema": { "type": "string" },
     "kit_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+" },
     "lang": { "type": "string", "enum": ["pt-BR", "en"] },
-    "okf_version": { "type": "string", "enum": ["0.2"] },
+    "okf_version": { "type": "string", "enum": ["0.2", "0.3"] },
     "owner": {
       "type": "object", "additionalProperties": false, "required": ["name", "handle"],
       "properties": {

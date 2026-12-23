@@ -327,17 +327,14 @@ function pullRequestFacts(root, config, env, tz, { run, findExecutable }) {
 // read in the machine's zone, which is no zone of the vault's.
 const INSTANT_WITH_OFFSET = /^\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:[Zz]|[+-]\d{2}:?\d{2})$/;
 
-// When a stale_after has come, in the vault's zone (ruling R-T3): a plain
-// YYYY-MM-DD is a civil date, due on that day in the vault's zone, and is
-// shown as written; a datetime with an offset is an instant, due at that
-// instant, and is shown as the vault's day it falls on. `{ stale, human }`,
-// or null for a value that is neither (validate's spec rules report it).
-// validate's own computeStale reads a plain date as UTC midnight, a day
-// early behind UTC; it is left as it is (parked for the backlog), and the
-// briefing states only what this function decides.
-export function staleVerdict(staleAfter, { today, now, tz }) {
+// When a stale_after has come: a plain YYYY-MM-DD is the start of that day
+// in UTC (section 5 of the format, and the instant validate's computeStale
+// uses), and is shown as written; a datetime with an offset is an instant,
+// and is shown as the vault's day it falls on. `{ stale, human }`, or null
+// for a value that is neither (validate's spec rules report it).
+export function staleVerdict(staleAfter, { now, tz }) {
   if (typeof staleAfter !== 'string') return null;
-  if (isValidIsoDate(staleAfter)) return { stale: staleAfter <= today, human: humanDay(staleAfter) };
+  if (isValidIsoDate(staleAfter)) return { stale: Date.parse(staleAfter) <= now.getTime(), human: humanDay(staleAfter) };
   if (!INSTANT_WITH_OFFSET.test(staleAfter)) return null;
   const at = new Date(staleAfter);
   if (Number.isNaN(at.getTime())) return null;
@@ -348,7 +345,7 @@ export function staleVerdict(staleAfter, { today, now, tz }) {
 // note that cannot be read is named in `unreadable` with its error code
 // (fix round 1 of task 3, ruling R-T8): whether it is past its stale_after
 // is not known, and one such note never stops the rest from being judged.
-function staleFacts(root, config, now, today, tz, { walkVault, listPublishable }) {
+function staleFacts(root, config, now, tz, { walkVault, listPublishable }) {
   const walked = walkVault(root, config, { all: true });
   const fileSet = noteFileSet(walked, listPublishable(root));
   if (fileSet.failure) return { ok: false, reason: 'listing_failed', count: null, notes: null, unreadable: null };
@@ -364,7 +361,7 @@ function staleFacts(root, config, now, today, tz, { walkVault, listPublishable }
       continue;
     }
     const staleAfter = readScalar(splitFrontmatter(text).frontmatter, 'stale_after');
-    const verdict = staleVerdict(staleAfter, { today, now, tz });
+    const verdict = staleVerdict(staleAfter, { now, tz });
     if (verdict !== null && verdict.stale) notes.push({ path, staleAfter, staleAfterHuman: verdict.human });
   }
   return { ok: true, reason: null, count: notes.length, notes, unreadable };
@@ -466,7 +463,7 @@ export function briefingFacts({ root, config, machine = null, stateDir, now = ne
     lastRun,
     connectorStates,
     openPullRequests: pullRequestFacts(root, config, env, tz, { run, findExecutable }),
-    stale: staleFacts(root, config, now, today, tz, { walkVault, listPublishable }),
+    stale: staleFacts(root, config, now, tz, { walkVault, listPublishable }),
     pending: pendingBuckets({ root, config, today, tz }),
     git: gitFacts(root, env),
     lock: lockFacts(root, env, stateDir),
