@@ -128,6 +128,13 @@ test('findMachineOnlyKeys reports nested paths', () => {
   assert.deepEqual(findMachineOnlyKeys({ a: { notify_command: ['x'] }, b: [{ model: 'm' }] }), ['$.a.notify_command', '$.b[0].model']);
 });
 
+test('okf_version accepts the two versions the kit judges, and nothing else', () => {
+  const errorsFor = (okf_version) => validateConfig({ ...fixture('config/valid.json'), okf_version });
+  assert.deepEqual(errorsFor('0.2'), []);
+  assert.deepEqual(errorsFor('0.3'), []);
+  assert.deepEqual(errorsFor('0.1'), ['$.okf_version: must be one of ["0.2","0.3"]']);
+});
+
 test('unknown top-level keys and bad enums are reported', () => {
   const config = fixture('config/valid.json');
   config.lang = 'xx';

@@ -1145,10 +1145,9 @@ test('link-target-exists reports a link that climbs out of the vault as broken, 
   assert.equal(fromIndex[0].params.resolved, '..');
 });
 
-// The policy half. Section 6.1 of the format says "Consumers MUST
-// tolerate broken links: a link whose target does not exist in the
-// bundle is not malformed; it may simply represent not-yet-written
-// knowledge", and section 11 lists broken cross-links among the things a
+// The policy half. Section 6.1 of the format says "Consumers MUST accept
+// broken links. A link whose target is not in the bundle is not
+// malformed.", and section 11.2 lists broken links among the things a
 // consumer must not reject a bundle over. This rule stays on by default
 // because brain-kit validate is producer-side (see the rule's own
 // comment), but an adopter who reads section 11 now has the setting the
@@ -1158,6 +1157,29 @@ test('validate.link_targets: "off" silences the rule entirely, and the identical
   assert.deepEqual(findingsFor({ files, config: { validate: { link_targets: 'off' } } }).filter(isHouse('link-target-exists')), []);
   assert.equal(findingsFor({ files, config: { validate: { link_targets: 'report' } } }).filter(isHouse('link-target-exists')).length, 1);
   assert.equal(findingsFor({ files }).filter(isHouse('link-target-exists')).length, 1, 'the default is "report": an unconfigured vault still gets its links checked');
+});
+
+// superseded_by is a path field (section 6.2), resolved like a link.
+test('link-target-exists resolves superseded_by from its own directory or from the root, ignores a fragment, decodes escapes, and leaves a URL alone', () => {
+  const note = (value) => `---\ntype: person\nstatus: deprecated\nsuperseded_by: ${value}\n---\nBody.\n`;
+  const files = {
+    'index.md': '# Welcome\n',
+    'people/ana.md': '---\ntype: person\n---\nBody.\n',
+    'people/my notes.md': '---\ntype: person\n---\nBody.\n',
+    'people/a.md': note('ana.md'),
+    'people/b.md': note('/people/ana.md#history'),
+    'people/c.md': note('"../people/my%20notes.md"'),
+    'people/d.md': note('https://example.com/ana'),
+    'people/e.md': note(''),
+    'people/x.md': note('people/ana.md'),
+    'people/y.md': note('/people/nobody.md'),
+  };
+  const findings = findingsFor({ files }).filter(isHouse('link-target-exists'));
+  assert.deepEqual(findings.map((f) => [f.file, f.check, f.line, f.absence, f.params.resolved]), [
+    ['people/x.md', 'target-exists', 4, true, 'people/people/ana.md'],
+    ['people/y.md', 'target-exists', 4, true, 'people/nobody.md'],
+  ]);
+  assert.deepEqual(findingsFor({ files, config: { validate: { link_targets: 'off' } } }).filter(isHouse('link-target-exists')), []);
 });
 
 // --- link honesty: query strings, percent-encoding, parens, brackets, nesting -----
@@ -1433,7 +1455,7 @@ test('the timestamp-deviation rule never produces a house finding of its own, wh
 });
 
 test('applyTimestampDeviation downgrades a should-level timestamp finding to a warning when the vault declares "allow", but leaves it untouched by default ("forbid")', () => {
-  const shouldFinding = { ruler: 'spec', id: 'stale-after-format', check: 'timestamp-form', section: '5.5', level: 'should', deviationEligible: true, absence: false, file: 'people/ana.md', line: 6, messageKey: 'spec.stale_after_format.invalid', params: { value: '2026-12-18' } };
+  const shouldFinding = { ruler: 'spec', id: 'stale-after-format', check: 'timestamp-form', section: '5.5', level: 'should', deviationEligible: true, absence: false, file: 'people/ana.md', line: 6, messageKey: 'common.timestamp_invalid', params: { field: 'stale_after', value: '2026-12-18T00:00:00' } };
 
   const allowed = applyTimestampDeviation([shouldFinding], { validate: { timestamp_deviation: 'allow' } });
   assert.equal(allowed.length, 1);
@@ -1521,11 +1543,11 @@ test('eligibility for the timestamp deviation is a flag the specification ruler 
       '---',
       'type: person',
       'generated: { by: human:ana, at: 2026-09-18 }',
-      'stale_after: 2027-01-01',
+      'stale_after: 2027-01-01T00:00:00',
       'verified: { by: human:ana, at: 2026-09-18 }',
       'sources:',
       '  - resource: https://example.com/a',
-      '    last_modified: 2026-09-18',
+      '    last_modified: 2026-09-18T00:00:00',
       '---',
       'Body.',
       '',
@@ -1540,7 +1562,7 @@ test('eligibility for the timestamp deviation is a flag the specification ruler 
   assert.deepEqual(
     flagged.map((f) => `${f.id}/${f.check}`).sort(),
     ['generated-actor/timestamp-form', 'sources-resource/entry-timestamp-form', 'stale-after-format/timestamp-form', 'verified-events/event-timestamp-form'],
-    'all four of section 5\x27s timestamp-valued keys, and nothing else',
+    'the four timestamp keys this ruler reads, and nothing else',
   );
 
   const downgraded = applyTimestampDeviation(specFindings, { validate: { timestamp_deviation: 'allow' } });

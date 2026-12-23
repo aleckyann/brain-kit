@@ -55,8 +55,8 @@ const JSON_VERSION = 'brain-kit.validate/1';
 
 // What makes the run fail, as a house setting rather than a fixed law.
 //
-// Section 11 of the Open Knowledge Format lists what a consumer "MUST
-// NOT reject a bundle because of", and that list bites HERE, at the exit
+// Section 11.2 of the Open Knowledge Format lists what consumers must not
+// reject a bundle over, and that list bites HERE, at the exit
 // code, not in the prose above it: in a command wired into CI, the exit
 // code IS the reject decision. Every tier blocked it before this
 // setting, so a bundle that is fully conformant to the format failed the
@@ -238,8 +238,9 @@ export function makeScanFile(root, { maxBytes = MAX_SCAN_BYTES } = {}) {
 // Notes whose stale_after has passed: informational only, computed here
 // rather than by either ruler because it answers a different question
 // than either one asks. spec.mjs's stale-after-format only checks that
-// the VALUE is a well-formed ISO 8601 datetime with an offset; it is
-// silent on whether that moment has actually passed, on purpose, since a
+// the VALUE is a plain date or a datetime with an offset; it is
+// silent on whether that moment has actually passed (a plain date is the
+// start of that day in UTC, which is how Date reads one), on purpose, since a
 // clock reading is not a conformance fact about the bundle. A value this
 // function cannot parse at all is skipped rather than reported: the
 // malformed-shape case is already spec.mjs's finding (or, for a shape

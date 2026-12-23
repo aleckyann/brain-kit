@@ -381,30 +381,33 @@ test('briefingFacts: the notes past their stale_after, with the day in the vault
   }, '02:00 UTC of 01/09 is 23:00 of 31/08 at UTC-3');
 });
 
-test('briefingFacts: a plain-date stale_after is a civil date of the vault\'s zone, shown as written; a datetime is an instant', async () => {
+test('briefingFacts: a plain-date stale_after is the start of that day in UTC, shown as written; a datetime is an instant', async () => {
   const world = makeFactsWorld({ files: {
     'notes/plain.md': staleNote('2026-09-20'),
     'notes/offset.md': staleNote('2026-09-20T00:00:00-03:00'),
   } });
-  // 23:59 of 19/09 at UTC-3, already 20/09 in UTC: neither has come.
-  assert.deepEqual(world.facts({ now: new Date('2026-09-20T02:59:00Z') }).stale, { ok: true, reason: null, count: 0, notes: [], unreadable: [] });
+  // The last second of 19/09 in UTC: neither has come.
+  assert.deepEqual(world.facts({ now: new Date('2026-09-19T23:59:59Z') }).stale, { ok: true, reason: null, count: 0, notes: [], unreadable: [] });
   // 00:01 of 20/09 at UTC-3: both have.
   const after = world.facts({ now: new Date('2026-09-20T03:01:00Z') }).stale;
   assert.deepEqual(after.notes, [
     { path: 'notes/offset.md', staleAfter: '2026-09-20T00:00:00-03:00', staleAfterHuman: '20/09/2026' },
     { path: 'notes/plain.md', staleAfter: '2026-09-20', staleAfterHuman: '20/09/2026' },
   ], 'the plain date is never shown as 19/09');
-  // The datetime's instant decides it to the minute; the plain date, the whole day.
-  const edge = world.facts({ now: new Date('2026-09-20T03:00:00Z') }).stale;
-  assert.deepEqual(edge.notes.map((n) => n.path), ['notes/offset.md', 'notes/plain.md']);
+  // Midnight of 20/09 in UTC, still 19/09 at UTC-3: only the plain date has come.
+  const edge = world.facts({ now: new Date('2026-09-20T00:00:00Z') }).stale;
+  assert.deepEqual(edge.notes.map((n) => n.path), ['notes/plain.md']);
   const { out } = await preflight(world, [], { now: new Date('2026-09-20T03:01:00Z') });
   assert.ok(out.includes('Notes past their stale_after (2):\n  notes/offset.md, stale since 20/09/2026\n  notes/plain.md, stale since 20/09/2026'), out);
 });
 
-test('staleVerdict: a plain date by the day, a datetime with offset by the instant, anything else not judged', () => {
-  const at = { today: '2026-09-20', now: new Date('2026-09-20T03:00:00Z'), tz: UTC3 };
+test('staleVerdict: a plain date from the start of that day in UTC, a datetime with offset by the instant, anything else not judged', () => {
+  const at = { now: new Date('2026-09-20T03:00:00Z'), tz: UTC3 };
   assert.deepEqual(staleVerdict('2026-09-20', at), { stale: true, human: '20/09/2026' });
   assert.deepEqual(staleVerdict('2026-09-21', at), { stale: false, human: '21/09/2026' });
+  const midnight = Date.parse('2026-09-21T00:00:00Z');
+  assert.equal(staleVerdict('2026-09-21', { now: new Date(midnight), tz: UTC3 }).stale, true, 'the same instant computeStale uses');
+  assert.equal(staleVerdict('2026-09-21', { now: new Date(midnight - 1), tz: UTC3 }).stale, false);
   assert.deepEqual(staleVerdict('2026-09-20T00:00:00-03:00', at), { stale: true, human: '20/09/2026' });
   assert.deepEqual(staleVerdict('2026-09-20T00:00:01-03:00', at), { stale: false, human: '20/09/2026' });
   assert.deepEqual(staleVerdict('2026-09-20T02:00:00Z', at), { stale: true, human: '19/09/2026' }, 'an instant is shown as the vault\'s day');

@@ -6,7 +6,7 @@
 // It exists for `brain-kit verify` (the owner's command, docs/incidents.md,
 // 22/07/2026 "who is allowed to write to the default branch"): the merge
 // is the approval, and the stamp records it where the format looks for it
-// (Open Knowledge Format v0.2, section 5.2). The three shapes, as section
+// (Open Knowledge Format, section 5.2). The three shapes, as section
 // 11 says a consumer must read them:
 //
 //   - no `verified` key: a one-element list is added as the frontmatter's
