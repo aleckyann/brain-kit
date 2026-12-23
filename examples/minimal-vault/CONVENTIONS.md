@@ -4,7 +4,7 @@ title: Conventions
 description: How notes in this vault are named, dated, linked and laid out, so every agent and person writes them the same way.
 generated:
   by: process:brain-kit-init
-  at: 2026-12-23T12:34:27+00:00
+  at: 2026-12-23T12:53:41+00:00
 ---
 
 # Conventions
@@ -24,7 +24,7 @@ Every note starts with OKF frontmatter (the root [index.md](index.md) says which
 - `generated`: `by` (who wrote it) and `at` (when), an ISO 8601 datetime with its UTC offset, such as `2026-01-31T09:00:00+00:00`.
 - `stale_after` (optional): when the note must be checked again, as a date (`2026-07-31`, the start of that day in UTC) or a datetime with its UTC offset.
 
-A value that holds a colon followed by a space goes in quotes, as in `description: "One sentence: what the note holds"`: without them the whole block is not valid YAML.
+A value that holds a colon followed by a space, or that ends in a colon, goes in quotes, with any double quote inside it written `\"`, as in `description: "One sentence: what the note holds"`: without the quotes the whole block is not valid YAML.
 
 `generated.at` changes only when the content of the note changes, never for a format or link repair: a `verified` earlier than it stops counting.
 
@@ -32,7 +32,7 @@ Actors in `generated.by`: the owner is `human:` followed by their handle; an age
 
 A note's own state goes in `stage` (a decision `open` or `done`, a project `active` or `archived`), never in `status`, which the format reserves for a note's life cycle: `draft`, `stable` or `deprecated`.
 
-A note that is retired or moved stays where it was, with `status: deprecated` and, when another note replaces it, `superseded_by: /path/to/note.md`. A path in the frontmatter starts with a slash and is resolved from the root of the vault.
+A retired note stays where it was, with `status: deprecated` and, when another note replaces it, `superseded_by: /path/to/note.md`. A moved note leaves a short note at the old path, with `status: deprecated` and `superseded_by` set to the new path. A path in the frontmatter starts with a slash and is resolved from the root of the vault.
 
 ## Links
 

@@ -301,7 +301,7 @@ for (const lang of LANGS) {
   test(`${lang}: a link or format repair, and a review that changed nothing, keep the note's generated line`, () => {
     const text = (file) => readFileSync(join(KIT_ROOT, 'lang', lang, file), 'utf8');
     const repair = { en: /A link or format repair is not a change of content: the note keeps the `generated:` line it has\./, 'pt-BR': /Conserto de link ou de formato não é mudança de conteúdo: a nota fica com a linha `generated:` que já tem\./ }[lang];
-    for (const file of ['prompts/curate.md', 'prompts/intraday.md', 'skills/curate-session.md']) assert.match(text(file), repair, file);
+    for (const file of ['prompts/curate.md', 'prompts/intraday.md', 'prompts/briefing.md', 'skills/curate-session.md']) assert.match(text(file), repair, file);
     const review = { en: /When you only checked the note and nothing in it changed, leave `generated` as it is/, 'pt-BR': /Quando você só conferiu a nota e nada nela mudou, deixe o `generated` como está/ }[lang];
     assert.match(text('skills/review-stale.md'), review);
   });

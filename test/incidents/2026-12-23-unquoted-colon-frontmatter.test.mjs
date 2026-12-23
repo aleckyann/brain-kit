@@ -48,10 +48,12 @@ test('neither skeleton nor the example vault holds an unquoted colon', () => {
   }
 });
 
-test('every text that tells an agent to write a note tells it to quote such a value', () => {
-  const says = { en: /value that holds a colon followed by a space goes in quotes/, 'pt-BR': /valor (?:do frontmatter )?que tenha dois-pontos seguidos de espaço vai entre aspas/ };
+// seed-rituals and approve are not here: the only frontmatter they write is
+// an actor and a time, which never hold a colon followed by a space.
+test('every text that tells an agent to write a note tells it to quote such a value, and to escape a quote inside it', () => {
+  const says = { en: /value that holds a colon followed by a space(?:, or that ends in a colon,)? goes in quotes, with any double quote inside it written `\\"`/, 'pt-BR': /valor (?:do frontmatter )?que tenha dois-pontos seguidos de espaço(?:, ou que termine em dois-pontos,)? vai entre aspas, com cada aspa dupla de dentro escrita `\\"`/ };
   for (const [lang, rule] of Object.entries(says)) {
-    for (const file of ['prompts/curate.md', 'prompts/intraday.md', 'prompts/briefing.md', 'skills/curate-session.md', 'vault/CONVENTIONS.md']) {
+    for (const file of ['prompts/curate.md', 'prompts/intraday.md', 'prompts/briefing.md', 'skills/curate-session.md', 'skills/review-stale.md', 'vault/CONVENTIONS.md']) {
       assert.match(readFileSync(join(KIT_ROOT, 'lang', lang, file), 'utf8'), rule, `${lang}/${file}`);
     }
   }

@@ -338,11 +338,13 @@ kit created, is quotes: step 2 is not optional.
    kit refuses a configuration that says `"0.3"`.
 2. In the vault, run `brain-kit update`, which refreshes `AGENTS.md` and `CONVENTIONS.md`, and
    then `brain-kit validate`. Under `yaml-plain-colon` it names each unquoted value that holds a
-   colon followed by a space, which is not valid YAML. Earlier kits wrote seven of them: the
-   `description` of the six templates in `templates/` and of `core/response-guidelines.md`.
-   Those files are yours from the day `init` wrote them, so `update` never changes them: put
-   each value `validate` names in quotes by hand. Until you do, `propose` and the push gate
-   refuse.
+   colon followed by a space, or that ends in a colon, which is not valid YAML. Earlier kits
+   wrote seven of them: the `description` of the six templates in `templates/` and of
+   `core/response-guidelines.md`. Those files are yours from the day `init` wrote them, so
+   `update` never changes them: put each value `validate` names in quotes by hand, with any
+   double quote inside it written `\"`. Until you do, `propose` and the push gate refuse. To
+   avoid that, quote those seven, and any other note written that way, and merge them before
+   step 1: the 0.2.0 kit accepts the quotes.
 3. Change `okf_version` to `"0.3"` in `brain-kit.config.json` and in the root `index.md`, both in
    the same pull request: `validate` reports the two when they differ.
 4. If the configuration has `validate.timestamp_deviation: "allow"` only because notes write

@@ -167,11 +167,13 @@ por um kit anterior, são aspas: o passo 2 não é opcional.
    kit anterior recusa uma configuração que diz `"0.3"`.
 2. No vault, rode `brain-kit update`, que atualiza o `AGENTS.md` e o `CONVENTIONS.md`, e depois
    `brain-kit validate`. Em `yaml-plain-colon` ele aponta cada valor sem aspas que tem dois-pontos
-   seguidos de espaço, o que não é YAML válido. Os kits anteriores escreveram sete deles: a
-   `description` dos seis modelos em `templates/` e a de `nucleo/diretrizes-de-resposta.md`. Esses
-   arquivos são seus desde o dia em que o `init` os escreveu, então o `update` nunca os altera:
-   ponha entre aspas, à mão, cada valor que o `validate` apontar. Até lá, o `propose` e a trava de
-   push recusam.
+   seguidos de espaço, ou que termina em dois-pontos, o que não é YAML válido. Os kits anteriores
+   escreveram sete deles: a `description` dos seis modelos em `templates/` e a de
+   `nucleo/diretrizes-de-resposta.md`. Esses arquivos são seus desde o dia em que o `init` os
+   escreveu, então o `update` nunca os altera: ponha entre aspas, à mão, cada valor que o
+   `validate` apontar, com cada aspa dupla de dentro escrita `\"`. Até lá, o `propose` e a trava
+   de push recusam. Para evitar isso, ponha as aspas nesses sete, e em qualquer outra nota
+   escrita assim, e faça o merge antes do passo 1: o kit 0.2.0 aceita as aspas.
 3. Troque o `okf_version` para `"0.3"` no `brain-kit.config.json` e no `index.md` da raiz, os dois
    no mesmo pull request: o `validate` aponta quando eles diferem.
 4. Se a configuração tem `validate.timestamp_deviation: "allow"` só porque as notas escrevem o

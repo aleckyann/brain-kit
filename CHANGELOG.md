@@ -8,16 +8,17 @@ repository stopped at v0.2). A new vault declares `okf_version: "0.3"`; a vault 
 "0.2" is still accepted, and is judged by the same rules.
 
 Upgrading needs one repair by hand. `validate` now fails a note whose frontmatter has an
-unquoted value with a colon followed by a space (`yaml-plain-colon`, at the must level, so under
-every `validate.fail_on`): YAML does not allow it, and a reader that parses YAML loses the whole
-block. Earlier kits wrote seven such files into every vault, the six templates and
-`core/response-guidelines.md` (`nucleo/diretrizes-de-resposta.md` in Portuguese), and passed
-them. Those files are the person's own notes, so `brain-kit update` does not repair them, edited
-or not. The order is: install the new kit, run `brain-kit update` in the vault (it refreshes
-`AGENTS.md` and `CONVENTIONS.md`), run `brain-kit validate`, and put in quotes each value it
-names, in those seven files and in any note written the same way. Until then `propose` and the
-push gate refuse. A kit at 0.2.0 reads the quoted values too, so the repair can be merged before
-the kit is updated.
+unquoted value with a colon followed by a space, or ending in a colon (`yaml-plain-colon`, at
+the must level, so under every `validate.fail_on`): YAML does not allow it, and a reader that
+parses YAML loses the whole block. Earlier kits wrote seven such files into every vault, the six
+templates and `core/response-guidelines.md` (`nucleo/diretrizes-de-resposta.md` in Portuguese),
+and passed them. Those files are the person's own notes, so `brain-kit update` does not repair
+them, edited or not. The order is: install the new kit, run `brain-kit update` in the vault (it
+refreshes `AGENTS.md` and `CONVENTIONS.md`), run `brain-kit validate`, and put in quotes each
+value it names, in those seven files and in any note written the same way, with any double quote
+inside the value written `\"`. Until then `propose` and the push gate refuse. A kit at 0.2.0
+accepts the quoted values too, so merging the repair before installing the new kit avoids the
+refusals.
 
 Changing the version of a vault is optional. Install the new kit everywhere it runs first, CI
 included, because an earlier kit refuses a configuration that says "0.3"; then change
@@ -35,24 +36,30 @@ What `validate` judges differently, for every vault:
   finding without `status: deprecated`, and its target must exist, like a link's.
 - A note without `type` is a finding at the should level, no longer at the must level. A
   frontmatter block that never closes stays at must.
+- A null, an empty string, an empty list or a lone comment in `status`, `stale_after` or
+  `superseded_by` counts as an absent key (section 11.2), so it is not a finding.
 - The root `index.md` may carry any key, not only `okf_version`.
 - Frontmatter in the log is a finding at the must level, no longer at the should level.
 
 `init --adopt` keeps the `okf_version` the vault's root index declares when the kit supports it,
 and says so when it is not the default.
 
-What the curator writes. The curate, meeting and briefing prompts, the `curate-session` skill
-and `CONVENTIONS.md` tell it to quote a value that holds a colon followed by a space. They also
-tie `generated` to a change of content, so a link or format repair keeps the line the note has,
-and `review-stale` now moves only `stale_after` when a note was checked and nothing in it
-changed: in v0.3 a `verified` earlier than `generated.at` stops counting, so a needless stamp
-undid the owner's confirmation. `CONVENTIONS.md` also says how to retire or move a note. A
-vault with its own copy of a prompt (`curate.prompt`, `intraday.prompt`, `briefing.prompt`)
-keeps its text and needs these sentences added by hand.
+What the curator writes. The curate, meeting and briefing prompts, the `curate-session` and
+`review-stale` skills and `CONVENTIONS.md` tell it to quote a value that holds a colon followed
+by a space. They also tie `generated` to a change of content, so a link or format repair keeps
+the line the note has, and `review-stale` now moves only `stale_after` when a note was checked
+and nothing in it changed: in v0.3 a `verified` earlier than `generated.at` stops counting, so a
+needless stamp undid the owner's confirmation. `CONVENTIONS.md` also says how to retire or move
+a note. A vault with its own copy of a prompt (`curate.prompt`, `intraday.prompt`,
+`briefing.prompt`) keeps its text and needs these sentences added by hand.
+
+What the vault answers. For the same reason, the `ask` skill and the `vault-reader` agent no longer
+present a `verified` older than the note's `generated.at` as a confirmation.
 
 Left out on purpose: a house key such as `stage` does not need the `x-` prefix the format
-suggests; a path in `sources[].resource` is not checked to exist; `validate` computes no trust
-tier from `verified`; and Attested Computations, the format's section 10, are not judged.
+suggests; a path in `sources[].resource` is not checked to exist; most other invalid YAML, such
+as a plain value starting with `*` or `@`, is not reported; `validate` computes no trust tier from `verified`; and Attested
+Computations, the format's section 10, are not judged.
 
 ## 0.2.0 (tagged `v0.2.0`, not on npm)
 

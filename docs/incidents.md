@@ -39,14 +39,16 @@ response guidelines, had a `description` with a colon and a space in it and no q
 reader that parses YAML loses the whole frontmatter block, `type` included. The kit's own
 readers take everything after the first colon of a line, so they read the value, and
 `validate` called every vault made from those templates conformant.
-**Rule.** What the format requires to parse is judged as YAML would judge it, even when the
-kit's own reader is more lenient. An unquoted value that holds a colon followed by a space
+**Rule.** An unquoted value that holds a colon followed by a space, or that ends in a colon,
 breaks conformance and fails the run under every `validate.fail_on`, templates included, and
-what tells an agent to write a note tells it to quote such a value.
+what tells an agent to write a note tells it to quote such a value. The rule judges only
+the colon: a plain value that starts with `*`, `@`, a backtick or `%`, or an unescaped double
+quote inside a quoted value, is invalid YAML too, and still passes the kit while it fails the
+format's official validator.
 **Where it lives in brain-kit.** `yaml-plain-colon` in `src/rules/spec.mjs`, on `plainColons`
 in `src/frontmatter.mjs`; both skeletons and the example vault, in quotes; the round's, the
-meeting routine's and the briefing's prompts, the `curate-session` skill and the vault's
-`CONVENTIONS.md`, in both languages;
+meeting routine's and the briefing's prompts, the `curate-session` and `review-stale` skills
+and the vault's `CONVENTIONS.md`, in both languages;
 `test/incidents/2026-12-23-unquoted-colon-frontmatter.test.mjs`. `update` does not repair a
 vault made before, because those seven files belong to the person ([guide.md](guide.md),
 "Moving a vault from OKF v0.2 to v0.3") (Phase 5).

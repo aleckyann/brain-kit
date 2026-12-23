@@ -24,7 +24,7 @@ Toda nota começa com o frontmatter do OKF (o [index.md](index.md) da raiz diz q
 - `generated`: `by` (quem escreveu) e `at` (quando), uma data e hora ISO 8601 com o deslocamento de UTC, como `2026-01-31T09:00:00-03:00`.
 - `stale_after` (opcional): quando a nota precisa ser conferida de novo, em data (`2026-07-31`, o começo desse dia em UTC) ou em data e hora com o deslocamento de UTC.
 
-Um valor que tenha dois-pontos seguidos de espaço vai entre aspas, como em `description: "Uma frase: o que a nota guarda"`: sem elas, o bloco inteiro não é YAML válido.
+Um valor que tenha dois-pontos seguidos de espaço, ou que termine em dois-pontos, vai entre aspas, com cada aspa dupla de dentro escrita `\"`, como em `description: "Uma frase: o que a nota guarda"`: sem as aspas, o bloco inteiro não é YAML válido.
 
 O `generated.at` só muda quando o conteúdo da nota muda, nunca por um conserto de formato ou de link: um `verified` anterior a ele deixa de contar.
 
@@ -32,7 +32,7 @@ Atores em `generated.by`: o dono é `human:` seguido do seu identificador; um ag
 
 O estado de uma nota vai em `situacao` (uma decisão `aberta` ou `concluida`, um projeto `ativo` ou `arquivado`), nunca em `status`, que o formato reserva para o ciclo de vida da nota: `draft`, `stable` ou `deprecated`.
 
-Uma nota aposentada ou movida fica onde estava, com `status: deprecated` e, quando outra nota a substitui, `superseded_by: /caminho/da/nota.md`. Um caminho no frontmatter começa com barra e é resolvido a partir da raiz do vault.
+Uma nota aposentada fica onde estava, com `status: deprecated` e, quando outra nota a substitui, `superseded_by: /caminho/da/nota.md`. Uma nota movida deixa uma nota curta no caminho antigo, com `status: deprecated` e `superseded_by` apontando para o caminho novo. Um caminho no frontmatter começa com barra e é resolvido a partir da raiz do vault.
 
 ## Links
 
