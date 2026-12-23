@@ -1,5 +1,59 @@
 # Changelog
 
+## Unreleased
+
+brain-kit moves to v0.3 of the Open Knowledge Format, whose home is now
+https://github.com/open-knowledge-format/open-knowledge-format (the GoogleCloudPlatform
+repository stopped at v0.2). A new vault declares `okf_version: "0.3"`; a vault that declares
+"0.2" is still accepted, and is judged by the same rules.
+
+Upgrading needs one repair by hand. `validate` now fails a note whose frontmatter has an
+unquoted value with a colon followed by a space (`yaml-plain-colon`, at the must level, so under
+every `validate.fail_on`): YAML does not allow it, and a reader that parses YAML loses the whole
+block. Earlier kits wrote seven such files into every vault, the six templates and
+`core/response-guidelines.md` (`nucleo/diretrizes-de-resposta.md` in Portuguese), and passed
+them. Those files are the person's own notes, so `brain-kit update` does not repair them, edited
+or not. The order is: install the new kit, run `brain-kit update` in the vault (it refreshes
+`AGENTS.md` and `CONVENTIONS.md`), run `brain-kit validate`, and put in quotes each value it
+names, in those seven files and in any note written the same way. Until then `propose` and the
+push gate refuse. A kit at 0.2.0 reads the quoted values too, so the repair can be merged before
+the kit is updated.
+
+Changing the version of a vault is optional. Install the new kit everywhere it runs first, CI
+included, because an earlier kit refuses a configuration that says "0.3"; then change
+`okf_version` in `brain-kit.config.json` and in the root `index.md` in the same pull request.
+Both guides have the steps, under "Moving a vault from OKF v0.2 to v0.3".
+
+What `validate` judges differently, for every vault:
+
+- A plain date (`2026-07-31`) is valid in `stale_after` and in a source's `last_modified`, and
+  means the start of that day in UTC. `validate.timestamp_deviation: "allow"` can go when only
+  `stale_after` needed it: a plain date in `generated.at` or `verified[].at` is still a finding,
+  because the format recommends the full form there. The briefing now reads a plain
+  `stale_after` in UTC as well, so it and `validate` agree on the day a note falls due.
+- `superseded_by`, new in the format, names the note that replaces a deprecated one. It is a
+  finding without `status: deprecated`, and its target must exist, like a link's.
+- A note without `type` is a finding at the should level, no longer at the must level. A
+  frontmatter block that never closes stays at must.
+- The root `index.md` may carry any key, not only `okf_version`.
+- Frontmatter in the log is a finding at the must level, no longer at the should level.
+
+`init --adopt` keeps the `okf_version` the vault's root index declares when the kit supports it,
+and says so when it is not the default.
+
+What the curator writes. The curate, meeting and briefing prompts, the `curate-session` skill
+and `CONVENTIONS.md` tell it to quote a value that holds a colon followed by a space. They also
+tie `generated` to a change of content, so a link or format repair keeps the line the note has,
+and `review-stale` now moves only `stale_after` when a note was checked and nothing in it
+changed: in v0.3 a `verified` earlier than `generated.at` stops counting, so a needless stamp
+undid the owner's confirmation. `CONVENTIONS.md` also says how to retire or move a note. A
+vault with its own copy of a prompt (`curate.prompt`, `intraday.prompt`, `briefing.prompt`)
+keeps its text and needs these sentences added by hand.
+
+Left out on purpose: a house key such as `stage` does not need the `x-` prefix the format
+suggests; a path in `sources[].resource` is not checked to exist; `validate` computes no trust
+tier from `verified`; and Attested Computations, the format's section 10, are not judged.
+
 ## 0.2.0 (tagged `v0.2.0`, not on npm)
 
 A vault can now let the kit land the records it proposes, and capture meetings as they end.

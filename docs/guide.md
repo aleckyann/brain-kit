@@ -1,7 +1,8 @@
 # brain-kit
 
-brain-kit keeps a second brain in plain markdown (text files), in the Open Knowledge Format
-(OKF) v0.2: an AI agent reads it through an index and feeds it every day from your own work
+brain-kit keeps a second brain in plain markdown (text files), in the
+[Open Knowledge Format](https://github.com/open-knowledge-format/open-knowledge-format)
+(OKF) v0.3: an AI agent reads it through an index and feeds it every day from your own work
 (your Claude Code sessions, your calendar, your meeting notes). The agent only changes the
 brain through a pull request, a change request that you read on GitHub, and your merge, the
 click that approves the request, is the approval and the verification.
@@ -327,6 +328,27 @@ first round", and has the
 [details of the second machine](scheduling.md#the-same-vault-on-a-second-machine),
 including how to move the rounds from one machine to the other.
 
+## Moving a vault from OKF v0.2 to v0.3
+
+This kit judges every vault against v0.3 of the format and still accepts one that declares
+0.2, so you choose when to change the version. What it asks at once, of any vault an earlier
+kit created, is quotes: step 2 is not optional.
+
+1. Install the new kit everywhere it runs for this vault, the vault's CI included. An earlier
+   kit refuses a configuration that says `"0.3"`.
+2. In the vault, run `brain-kit update`, which refreshes `AGENTS.md` and `CONVENTIONS.md`, and
+   then `brain-kit validate`. Under `yaml-plain-colon` it names each unquoted value that holds a
+   colon followed by a space, which is not valid YAML. Earlier kits wrote seven of them: the
+   `description` of the six templates in `templates/` and of `core/response-guidelines.md`.
+   Those files are yours from the day `init` wrote them, so `update` never changes them: put
+   each value `validate` names in quotes by hand. Until you do, `propose` and the push gate
+   refuse.
+3. Change `okf_version` to `"0.3"` in `brain-kit.config.json` and in the root `index.md`, both in
+   the same pull request: `validate` reports the two when they differ.
+4. If the configuration has `validate.timestamp_deviation: "allow"` only because notes write
+   `stale_after` as a plain date, take it out: v0.3 accepts a plain date there. A plain date in
+   `generated.at` or in `verified` still needs it.
+
 ## What is in the repository
 
 brain-kit is one repository that is meant to be, at the same time:
@@ -428,9 +450,10 @@ names the command that fixes it. By default the output shows only the warnings a
 failures, with a count of the `ok` lines; `--verbose` lists them all, and so does
 `--only <id,...>` for the checks it names.
 
-`validate` checks the vault against OKF v0.2 and reports two rulers apart: the format's
-own conformance, and the vault's house rules, which are stricter on purpose. A vault can
-conform to the format and still depart from its own rules, and the report says which is
+`validate` checks the vault against OKF v0.3 (a vault that declares 0.2 is accepted too, see
+[Moving a vault from OKF v0.2 to v0.3](#moving-a-vault-from-okf-v02-to-v03)) and reports two
+rulers apart: the format's own conformance, and the vault's house rules, which are stricter on
+purpose. A vault can conform to the format and still depart from its own rules, and the report says which is
 which. `--json` gives machine-readable output and `--only-problems` leaves out the groups
 that found nothing.
 

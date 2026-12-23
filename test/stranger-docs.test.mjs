@@ -898,7 +898,7 @@ const guia = read(GUIA);
 
 test('docs/guia.md: opens with what the kit is, sends a newcomer to the README, and the phase history lives in its Status section', () => {
   const opening = guia.slice(0, guia.indexOf('\n## '));
-  assert.match(norm(opening), /Open Knowledge Format \(OKF\) v0\.2/);
+  assert.match(norm(opening), /\[Open Knowledge Format\]\(https:\/\/github\.com\/open-knowledge-format\/open-knowledge-format\) \(OKF\) v0\.3/);
   assert.match(opening, /pull request/);
   assert.ok(opening.includes('](../README.md)') && opening.includes('](guide.md)') && opening.includes('](preparar-o-computador.md)'));
   assert.match(norm(opening), /The complete guide in English/, 'the English file is a complete guide, not the same one');

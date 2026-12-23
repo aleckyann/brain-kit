@@ -336,7 +336,7 @@ a uma, apague a pasta `brain-kit` que a primeira linha baixou, se ela ainda exis
 trecho reaproveita essa cópia velha e instala a versão velha), cole o trecho do passo 1 de novo,
 registre a versão nova no Claude Code com `claude plugin update brain-kit@brain-kit` e abra o
 Claude Code de novo. As pastas das versões antigas em `~/.local/share/brain-kit/` não são mais
-usadas e podem ser apagadas; a mais nova não.
+usadas e podem ser apagadas; a mais nova não. Um vault criado pela 0.2.0 ou antes ainda pede [estes passos](docs/guia.md#passando-um-vault-do-okf-v02-para-o-v03).
 
 ## Quer mais?
 

@@ -48,7 +48,8 @@ so an adopter can decide deliberately instead of drifting past it.
 
 ## Why OKF (Open Knowledge Format)
 
-The vault is written in Open Knowledge Format v0.2, an open specification for
+The vault is written in [Open Knowledge Format](https://github.com/open-knowledge-format/open-knowledge-format)
+v0.3, an open specification for
 knowledge bases meant to be consumed by language models. The choice is about who
 owns the brain. Markdown files plus YAML frontmatter, no runtime, no SDK, no
 service: the corpus is readable by any model, any editor and any person, ten years
@@ -66,7 +67,7 @@ the validator separates two rulers in its output: `[spec]`, the rules the
 specification imposes, and `[house]`, the conventions an adopter chooses. Anyone can
 adopt the format without adopting the house rules, and any house rule wearing a spec
 label is a bug (the original validator had one: it demanded a plain date where the
-canonical spec asks for a datetime with offset, so a conforming vault was failed by
+spec of the time asked for a datetime with offset, so a conforming vault was failed by
 a ruler sold as generic).
 
 ## Why git and pull requests are the approval mechanism

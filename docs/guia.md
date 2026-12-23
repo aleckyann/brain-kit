@@ -1,7 +1,8 @@
 # brain-kit: o guia completo
 
-O brain-kit mantém um segundo cérebro em markdown puro (arquivos de texto), no Open Knowledge
-Format (OKF) v0.2: um agente de IA o lê por um índice e o alimenta todo dia a partir do seu
+O brain-kit mantém um segundo cérebro em markdown puro (arquivos de texto), no
+[Open Knowledge Format](https://github.com/open-knowledge-format/open-knowledge-format)
+(OKF) v0.3: um agente de IA o lê por um índice e o alimenta todo dia a partir do seu
 próprio trabalho (as suas sessões do Claude Code, a agenda, as notas de reunião). O agente só
 altera o cérebro por pull request, um pedido de mudança que você lê no GitHub, e o seu merge,
 o clique que aprova o pedido, é a aprovação e a verificação.
@@ -156,6 +157,27 @@ seção "Before the first round", e traz os
 [detalhes da segunda máquina](scheduling.md#the-same-vault-on-a-second-machine), inclusive
 como mover as rodadas de uma máquina para a outra.
 
+## Passando um vault do OKF v0.2 para o v0.3
+
+Este kit confere todo vault contra a v0.3 do formato e continua aceitando um que declara 0.2,
+então você escolhe quando mudar a versão. O que ele pede de imediato, de qualquer vault criado
+por um kit anterior, são aspas: o passo 2 não é opcional.
+
+1. Instale o kit novo em todo lugar onde ele roda para este vault, incluindo o CI do vault. Um
+   kit anterior recusa uma configuração que diz `"0.3"`.
+2. No vault, rode `brain-kit update`, que atualiza o `AGENTS.md` e o `CONVENTIONS.md`, e depois
+   `brain-kit validate`. Em `yaml-plain-colon` ele aponta cada valor sem aspas que tem dois-pontos
+   seguidos de espaço, o que não é YAML válido. Os kits anteriores escreveram sete deles: a
+   `description` dos seis modelos em `templates/` e a de `nucleo/diretrizes-de-resposta.md`. Esses
+   arquivos são seus desde o dia em que o `init` os escreveu, então o `update` nunca os altera:
+   ponha entre aspas, à mão, cada valor que o `validate` apontar. Até lá, o `propose` e a trava de
+   push recusam.
+3. Troque o `okf_version` para `"0.3"` no `brain-kit.config.json` e no `index.md` da raiz, os dois
+   no mesmo pull request: o `validate` aponta quando eles diferem.
+4. Se a configuração tem `validate.timestamp_deviation: "allow"` só porque as notas escrevem o
+   `stale_after` como data simples, tire: a v0.3 aceita uma data simples ali. Uma data simples em
+   `generated.at` ou em `verified` ainda precisa dele.
+
 ## O que há no repositório
 
 O brain-kit é um repositório que pretende ser, ao mesmo tempo:
@@ -260,9 +282,10 @@ fila de perguntas e a tarefa no aplicativo para desktop. Cada falha nomeia o com
 corrige. Por padrão a saída mostra só os avisos e as falhas, com a contagem das linhas `ok`;
 `--verbose` lista todas, e o `--only <id,...>` também lista as verificações que nomeia.
 
-O `validate` confere o vault contra o OKF v0.2 e reporta duas réguas separadas: a
-conformidade do próprio formato e as regras da casa do vault, que são mais estritas de
-propósito. Um vault pode estar conforme ao formato e ainda assim se afastar das próprias
+O `validate` confere o vault contra o OKF v0.3 (um vault que declara 0.2 também é aceito, veja
+[Passando um vault do OKF v0.2 para o v0.3](#passando-um-vault-do-okf-v02-para-o-v03)) e reporta
+duas réguas separadas: a conformidade do próprio formato e as regras da casa do vault, que são
+mais estritas de propósito. Um vault pode estar conforme ao formato e ainda assim se afastar das próprias
 regras, e o relatório diz qual é qual. `--json` gera saída legível por máquina e
 `--only-problems` deixa de fora os grupos que não acharam nada.
 
