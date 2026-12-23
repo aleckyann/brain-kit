@@ -10,7 +10,7 @@ repository stopped at v0.2). A new vault declares `okf_version: "0.3"`; a vault 
 Upgrading needs one repair by hand. `validate` now fails a note whose frontmatter has an
 unquoted value with a colon followed by a space, or ending in a colon (`yaml-plain-colon`, at
 the must level, so under every `validate.fail_on`): YAML does not allow it, and a reader that
-parses YAML loses the whole block. Earlier kits wrote seven such files into every vault, the six
+parses YAML loses the whole block. Earlier kits wrote seven such files into every vault `init` created, the six
 templates and `core/response-guidelines.md` (`nucleo/diretrizes-de-resposta.md` in Portuguese),
 and passed them. Those files are the person's own notes, so `brain-kit update` does not repair
 them, edited or not. The order is: install the new kit, run `brain-kit update` in the vault (it
@@ -38,6 +38,8 @@ What `validate` judges differently, for every vault:
   frontmatter block that never closes stays at must.
 - A null, an empty string, an empty list or a lone comment in `status`, `stale_after` or
   `superseded_by` counts as an absent key (section 11.2), so it is not a finding.
+  The same reading makes a field that must be there fail: `description: #growth lead` is a
+  comment to YAML, so the description is empty, and so is `type: null`. Quote the value.
 - The root `index.md` may carry any key, not only `okf_version`.
 - Frontmatter in the log is a finding at the must level, no longer at the should level.
 

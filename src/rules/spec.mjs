@@ -292,7 +292,7 @@ function datetimeMessage(value) {
 // normalised into a one-element list, means the rule below never has to
 // know which spelling a given note chose. Section 5.2 asks for exactly
 // this: "Consumers MUST treat a bare mapping as a list with one item:".
-function readVerifiedEvents(frontmatter) {
+export function readVerifiedEvents(frontmatter) {
   const asEntries = readEntries(frontmatter, 'verified');
   if (asEntries === null) return null;
   if (Array.isArray(asEntries)) return asEntries;

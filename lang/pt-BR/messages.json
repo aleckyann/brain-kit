@@ -604,7 +604,7 @@
   "adopt.note.stale_months": "as notas em {dir} vencem {months} meses depois de escritas ({count} nota(s) concordam).",
   "adopt.note.stale_inconsistent": "as notas em {dir} não concordam sobre quanto tempo até vencer, então essa pasta fica sem política de validade.",
   "adopt.note.okf_version": "okf_version é \"{version}\", a versão que o index raiz declara (o padrão é \"{default}\").",
-  "adopt.note.plain_dates": "{count} nota(s) escrevem generated.at como data simples, onde o formato recomenda hora e deslocamento UTC; validate.timestamp_deviation é \"allow\", então cada uma vira um aviso, não uma falha.",
+  "adopt.note.plain_dates": "{count} nota(s) escrevem generated.at ou verified[].at como data simples, onde o formato recomenda hora e deslocamento UTC; validate.timestamp_deviation é \"allow\", então cada uma vira um aviso, não uma falha.",
   "adopt.note.confidential_links": "{count} link(s) de notas fora dos diretórios confidenciais apontam para dentro deles; o lint aponta cada um como vazamento até o link ou a marcação mudar.",
   "adopt.note.extension_reserved": "\"{field}\" é um nome que a configuração reserva para as definições desta máquina, então não foi declarado; as notas podem mantê-lo, e nenhuma regra o verifica.",
   "init.adopt_unreadable": "brain-kit init --adopt: algo dentro de {dir} não pode ser lido ({detail}), então o adopt não consegue descrever o vault nem registrar todos os arquivos dele. Nada foi escrito.",

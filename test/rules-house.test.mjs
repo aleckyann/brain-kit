@@ -281,6 +281,15 @@ test('required-fields flags a missing field and, separately, one present but emp
   assert.deepEqual(findings.filter((f) => isHouse('required-fields')(f) && f.file === 'people/ana.md'), []);
 });
 
+test('required-fields reads a null as empty, whether YAML spells it null, ~ or a lone comment', () => {
+  const config = { frontmatter: { required: ['description'], forbidden: [] } };
+  for (const value of ['null', '~', '#growth lead']) {
+    const files = { ...cleanVaultFiles(), 'people/null.md': `---\ntype: person\ndescription: ${value}\n---\nBody.\n` };
+    const found = findingsFor({ files, config }).filter((f) => isHouse('required-fields')(f) && f.file === 'people/null.md');
+    assert.deepEqual(found.map((f) => f.check), ['field-non-empty'], value);
+  }
+});
+
 test('required-fields treats a present but unreadable field (a block scalar header) as a distinct finding from an absent one, naming PARSER_LIMITS', () => {
   const files = { ...cleanVaultFiles(), 'people/unreadable.md': '---\ntype: person\ndescription: |\n---\nBody.\n' };
   const config = { frontmatter: { required: ['description'], forbidden: [] } };

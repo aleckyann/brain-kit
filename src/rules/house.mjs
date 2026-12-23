@@ -306,7 +306,7 @@ function classifyField(frontmatter, key) {
   const list = readList(frontmatter, key);
   if (list !== null && list !== undefined) return classifyCollection(list);
 
-  if (typeof scalar === 'string') return { state: scalar.trim() === '' ? 'blank' : 'present' };
+  if (typeof scalar === 'string') return { state: isBlank(scalar) ? 'blank' : 'present' };
 
   // scalar === undefined and neither flow-collection reader recognised
   // the shape either: try readEntries for the one remaining collection

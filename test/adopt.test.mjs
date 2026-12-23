@@ -504,6 +504,13 @@ test('a folder whose notes agree on a whole-month offset sets it; one plain gene
   assert.equal(notes.find((n) => n.messageKey === 'adopt.note.plain_dates').params.count, 1);
 });
 
+test('a plain date in verified[].at alone turns on the deviation, as one in generated.at does', () => {
+  const root = tinyVault({ 'misc/c.md': note('misc', 'verified: { by: human:ana, at: 2026-07-31 }\n', '2026-07-01T00:00:00+00:00') });
+  const { config, notes } = inferConfig(root, { lang: 'en' });
+  assert.equal(config.validate.timestamp_deviation, 'allow');
+  assert.equal(notes.find((n) => n.messageKey === 'adopt.note.plain_dates').params.count, 1);
+});
+
 test('monthOffset counts whole months only, clamping to the end of a shorter month', () => {
   assert.equal(monthOffset('2026-01-31T10:00:00+00:00', '2026-02-28'), 1);
   assert.equal(monthOffset('2024-01-31', '2024-02-29'), 1);

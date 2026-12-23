@@ -604,7 +604,7 @@
   "adopt.note.stale_months": "notes in {dir} go stale {months} months after they are written ({count} note(s) agree).",
   "adopt.note.stale_inconsistent": "the notes in {dir} do not agree on how long until they go stale, so it has no stale policy.",
   "adopt.note.okf_version": "okf_version is \"{version}\", the version the root index declares (the default is \"{default}\").",
-  "adopt.note.plain_dates": "{count} note(s) write generated.at as a plain date, where the format recommends a time and a UTC offset; validate.timestamp_deviation is \"allow\", so each one is a warning rather than a failure.",
+  "adopt.note.plain_dates": "{count} note(s) write generated.at or verified[].at as a plain date, where the format recommends a time and a UTC offset; validate.timestamp_deviation is \"allow\", so each one is a warning rather than a failure.",
   "adopt.note.confidential_links": "{count} link(s) from notes outside the confidential directories point into them; lint reports each one as a leak until the link or the marking changes.",
   "adopt.note.extension_reserved": "\"{field}\" is a name the configuration reserves for this machine's own settings, so it was not declared; notes may keep it, and no rule checks it.",
   "init.adopt_unreadable": "brain-kit init --adopt: something inside {dir} cannot be read ({detail}), so adopt can neither describe the vault nor record every file of it. Nothing was written.",
