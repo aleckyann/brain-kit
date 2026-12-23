@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (tagged `v0.3.0`, not on npm)
 
 brain-kit moves to v0.3 of the Open Knowledge Format, whose home is now
 https://github.com/open-knowledge-format/open-knowledge-format (the GoogleCloudPlatform
