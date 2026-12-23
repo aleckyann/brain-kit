@@ -819,6 +819,7 @@ test('generated-actor asks for a datetime with an offset in at, when present: a 
     ['people/bad-at.md', 'timestamp-form', 'should', true],
     ['people/date-at.md', 'timestamp-form', 'should', true],
   ]);
+  assert.match(renderedMessage(findings[0]), /neither a calendar date/);
   assert.match(renderedMessage(findings[1]), /section 5 recommends/);
   assert.match(renderedMessage(findings[1]), /a plain date is valid/);
   // people/ana.md, present in every fixture above via cleanVaultFiles(), keeps its
@@ -886,6 +887,10 @@ test('verified-events names a blank at and a malformed at with two different che
   assert.equal(blank.length, 1);
   assert.equal(malformed.length, 1);
   assert.notEqual(blank[0].check, malformed[0].check, 'a missing at and a malformed at must never be named by the same check');
+  assert.match(renderedMessage(malformed[0]), /section 5 recommends/);
+  const invalid = findingsFor({ ...cleanVaultFiles(), 'people/soon.md': CLEAN_NOTE.replace('at: 2026-09-18T10:00:00Z }', 'at: soon }') });
+  assert.deepEqual(invalid.map((f) => [f.id, f.check]), [['verified-events', 'event-timestamp-form']]);
+  assert.match(renderedMessage(invalid[0]), /neither a calendar date/);
 });
 
 test('verified-events reads a block list of multiple events and flags only the one missing a field, by index', () => {
@@ -1345,6 +1350,38 @@ test('yaml-plain-colon judges nothing after a value left open on its line, until
   }
   assert.deepEqual(plainColonIn('{', 'type: note, title: x', '}'), [], 'a block that is one inline mapping');
   assert.deepEqual(plainColonIn('{ type: note, title: x }'), []);
+});
+
+// Every block here is valid YAML: the last line of each is the inside of
+// another value, or a value that only looks like it ends in a colon.
+test('yaml-plain-colon stops at a line it cannot follow, and says nothing until the next top-level key', () => {
+  for (const block of [
+    ['x-agenda:', '  10:30: |', '    Pauta: decidir: preco'],
+    ['x:', '  human:ana: "first line', '    second: line: x"'],
+    ['x:', '  - http://x.com: >-', '      a: b: c'],
+    ['x:', "  - 'it''s': |", '      a: b: c'],
+    ['x:', '  - [a]: |', '      a: b: c'],
+    ['x:', '  - { id: a, # first }', '      title: b, note: c }'],
+    ['x:', '  - [ "a\\"]",', '      a: b, c: d ]'],
+    ["x:", "  - [ it's, \"b', ]", '      a: b: c" ]'],
+    ['x:', '  ? |', '    a: b: c', '  : d'],
+    ['x:', '  - ? |', '      a: b: c', '    : d'],
+  ]) {
+    assert.deepEqual(plainColonIn(...block), [], block.join('\n'));
+    assert.deepEqual(plainColonIn(...block, 'title: a: b'), [['title', block.length + 2]], block.join('\n'));
+  }
+  assert.deepEqual(plainColonIn('title: ends here:\u00a0', 'x:', '  note: ends here:\u00a0'), []);
+});
+
+// --- a value that is the same as an absent key (section 11.2) -----------------------
+
+test('a null, an empty string, an empty list and a lone comment in status, stale_after and superseded_by are an absent key, and a null type is an empty one', () => {
+  for (const value of ['', ' null', ' Null', ' NULL', ' ~', ' ""', ' []', ' # not decided yet', ' ~ # none']) {
+    const note = `---\ntype: note\nstatus:${value}\nstale_after:${value}\nsuperseded_by:${value}\n---\nBody.\n`;
+    assert.deepEqual(findingsFor({ ...cleanVaultFiles(), 'notes/empty.md': note }), [], value);
+    const untyped = findingsFor({ ...cleanVaultFiles(), 'notes/untyped.md': `---\ntype:${value}\n---\nBody.\n` });
+    assert.deepEqual(untyped.map((f) => [f.id, f.check]), [['type-required', 'type-non-empty']], value);
+  }
 });
 
 // --- a rule must never throw: malformed, truncated, empty and binary-ish files ----

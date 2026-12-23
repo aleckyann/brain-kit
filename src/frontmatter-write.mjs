@@ -50,7 +50,7 @@
 // read before plus the new one, or it is a refusal.
 //
 // Pure text handling: no filesystem, no process.
-import { readEntries, readMapping, splitFrontmatter } from './frontmatter.mjs';
+import { EMPTY_VALUE, isBlank, readEntries, readMapping, splitFrontmatter } from './frontmatter.mjs';
 
 export class StampRefused extends Error {
   constructor(reason, detail = '') {
@@ -88,9 +88,6 @@ const KEY_LINE = /^(?:"verified"|'verified'|verified)[ \t]*:(.*)$/;
 // key it names is the key written, and "verified" can only be spelt one
 // of the three ways KEY_LINE finds.
 const TOP_KEY = /^(?:"[^"\\]*"|'[^']*'|[^\s{}[\]?:\-&*!|>%@`#'",<][^#]*?)[ \t]*:(?:[ \t]|$)/;
-// The empty values section 11 reads as "no event yet": an empty flow list
-// is an empty list, and a null is no key at all.
-const EMPTY_VALUE = /^(?:\[[ \t]*\]|~|null|Null|NULL)$/;
 
 // The lines of `text` from `start`, each with where it starts, where its
 // content ends, where the next line starts and its own ending ("\r\n",
@@ -111,7 +108,6 @@ function rawLines(text, start) {
   return lines;
 }
 
-const isBlank = (value) => value === undefined || value === null || String(value).trim() === '';
 const isIndented = (line) => /^[ \t]/.test(line.content);
 const indentOf = (content) => /^[ \t]*/.exec(content)[0];
 const isEntryMarker = (trimmed) => trimmed === '-' || /^-[ \t]/.test(trimmed);

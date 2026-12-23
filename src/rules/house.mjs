@@ -234,7 +234,7 @@
 // config.lang.
 import { posix } from 'node:path';
 import { isValidIsoDate } from '../dates.mjs';
-import { danglingItems, frontmatterKeyLine, readEntries, readList, readMapping, readScalar, splitFrontmatter } from '../frontmatter.mjs';
+import { danglingItems, frontmatterKeyLine, isBlank, readEntries, readList, readMapping, readScalar, splitFrontmatter } from '../frontmatter.mjs';
 import { stripCode } from '../markdown.mjs';
 // Two helpers, no walk. src/vault.mjs owns what a vault path IS: whether
 // one lies under a directory, and whether one names something that exists.
@@ -247,10 +247,6 @@ const RESERVED_FILENAMES = Object.freeze(['index.md', 'log.md']);
 
 function isReserved(file) {
   return RESERVED_FILENAMES.includes(posix.basename(file));
-}
-
-function isBlank(value) {
-  return value === undefined || value === null || String(value).trim() === '';
 }
 
 // Classifies a value already known to be a collection (an array from

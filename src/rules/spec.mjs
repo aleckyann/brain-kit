@@ -198,7 +198,7 @@
 // anyone looks for one.
 import { posix } from 'node:path';
 import { DATE_PATTERN, isValidCalendarDate, isValidIsoDate } from '../dates.mjs';
-import { frontmatterKeyLine, plainColons, readEntries, readMapping, readScalar, repeatedKeys, splitFrontmatter } from '../frontmatter.mjs';
+import { frontmatterKeyLine, isBlank, plainColons, readEntries, readMapping, readScalar, repeatedKeys, splitFrontmatter } from '../frontmatter.mjs';
 import { stripCode } from '../markdown.mjs';
 
 const RESERVED_FILENAMES = Object.freeze(['index.md', 'log.md']);
@@ -276,14 +276,10 @@ function isValidTimestamp(value) {
   return isValidIsoDate(value) || isValidIsoDatetimeWithOffset(value);
 }
 
-// A value read back from a mapping or entries object counts as blank when
-// the key was never there at all (undefined) or was there with nothing
-// but whitespace: the format has no reason to tell those two apart, since
-// either way there is nothing usable in the field. String() guards this
-// against ever throwing even if a future reader returned something other
-// than a string or undefined for a leaf value; today it never does.
-function isBlank(value) {
-  return value === undefined || value === null || String(value).trim() === '';
+// The message for a key that asks for the date-time form: a plain date is
+// valid and only discouraged, anything else is in neither form.
+function datetimeMessage(value) {
+  return isValidIsoDate(value) ? 'common.timestamp_form' : 'common.timestamp_invalid';
 }
 
 // Reads `verified` in either shape the format allows: a single event
@@ -548,7 +544,7 @@ const generatedActor = {
           line,
           check: 'timestamp-form',
           deviationEligible: true,
-          messageKey: 'common.timestamp_form',
+          messageKey: datetimeMessage(generated.at),
           params: { field: 'generated.at', value: generated.at },
         });
       }
@@ -617,7 +613,7 @@ const verifiedEvents = {
             line,
             check: 'event-timestamp-form',
             deviationEligible: true,
-            messageKey: 'common.timestamp_form',
+            messageKey: datetimeMessage(event.at),
             params: { field: `verified[${index}].at`, value: event.at },
           });
         }
@@ -643,7 +639,7 @@ const statusEnum = {
       const line = frontmatterKeyLine(frontmatter, 'status');
       if (status === undefined) {
         findings.push({ file, line, check: 'shape-readable', unreadable: true, messageKey: 'common.shape_unreadable', params: { field: 'status' } });
-      } else if (!STATUS_ENUM.has(status)) {
+      } else if (!isBlank(status) && !STATUS_ENUM.has(status)) {
         findings.push({ file, line, check: 'status-enum', messageKey: 'spec.status_enum.invalid', params: { value: status } });
       }
     }
@@ -670,7 +666,7 @@ const staleAfterFormat = {
       const line = frontmatterKeyLine(frontmatter, 'stale_after');
       if (staleAfter === undefined) {
         findings.push({ file, line, check: 'shape-readable', unreadable: true, messageKey: 'common.shape_unreadable', params: { field: 'stale_after' } });
-      } else if (!isValidTimestamp(staleAfter)) {
+      } else if (!isBlank(staleAfter) && !isValidTimestamp(staleAfter)) {
         findings.push({
           file,
           line,

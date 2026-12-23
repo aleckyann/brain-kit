@@ -1170,7 +1170,7 @@ test('link-target-exists resolves superseded_by from its own directory or from t
     'people/b.md': note('/people/ana.md#history'),
     'people/c.md': note('"../people/my%20notes.md"'),
     'people/d.md': note('https://example.com/ana'),
-    'people/e.md': note(''),
+    ...Object.fromEntries(['', 'null', '~', '""', '# none yet'].map((value, i) => [`people/e${i}.md`, note(value)])),
     'people/x.md': note('people/ana.md'),
     'people/y.md': note('/people/nobody.md'),
   };

@@ -122,6 +122,13 @@ test('every SKILL.md names its directory, describes itself in ASCII English and 
   }
 });
 
+// Section 5.3 of the format: only a verification at or after generated.at counts.
+test('the ask skill and the vault-reader agent do not count a verified older than the note\'s last change', () => {
+  const read = (path) => readFileSync(join(KIT_ROOT, path), 'utf8');
+  for (const path of ['lang/en/skills/ask.md', 'agents/vault-reader.md']) assert.match(read(path), /`verified` earlier than the note's `generated\.at` no longer counts/, path);
+  assert.match(read('lang/pt-BR/skills/ask.md'), /`verified` anterior ao `generated\.at` da nota não conta mais/);
+});
+
 test('the vault-reader agent declares exactly Read, Grep, Glob', () => {
   const { fields, body } = frontmatterOf(readFileSync(join(KIT_ROOT, 'agents', 'vault-reader.md'), 'utf8'));
   assert.equal(fields.name, 'vault-reader');
