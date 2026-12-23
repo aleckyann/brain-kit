@@ -1,7 +1,7 @@
 ---
 type: core
 title: Response guidelines
-description: How the agent answers the owner: tone, length, and what it must never do.
+description: "How the agent answers the owner: tone, length, and what it must never do."
 generated:
   by: process:brain-kit-init
   at: 2026-09-22T00:00:00+00:00

@@ -1,7 +1,7 @@
 ---
 type: core
 title: Diretrizes de resposta
-description: Como o agente responde ao dono: tom, tamanho e o que ele nunca deve fazer.
+description: "Como o agente responde ao dono: tom, tamanho e o que ele nunca deve fazer."
 generated:
   by: process:brain-kit-init
   at: 2026-09-22T00:00:00+00:00

@@ -1,7 +1,7 @@
 ---
 type: organization
 title: <Organization name>
-description: <One sentence: what this organization is and how it relates to the owner.>
+description: "<One sentence: what this organization is and how it relates to the owner.>"
 generated:
   by: <actor>
   at: 2026-10-01T12:46:59+00:00

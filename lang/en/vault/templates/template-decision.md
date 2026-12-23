@@ -1,7 +1,7 @@
 ---
 type: decision
 title: <Decision in a few words>
-description: <One sentence: what was decided and why.>
+description: "<One sentence: what was decided and why.>"
 stage: open
 generated:
   by: <actor>

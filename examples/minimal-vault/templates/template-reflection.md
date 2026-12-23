@@ -1,7 +1,7 @@
 ---
 type: reflection
 title: <Topic>
-description: <One sentence: the question this reflection is working through.>
+description: "<One sentence: the question this reflection is working through.>"
 generated:
   by: <actor>
   at: 2026-10-01T12:46:59+00:00

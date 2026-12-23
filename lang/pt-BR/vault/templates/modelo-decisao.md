@@ -1,7 +1,7 @@
 ---
 type: decision
 title: <Decisão em poucas palavras>
-description: <Uma frase: o que foi decidido e por quê.>
+description: "<Uma frase: o que foi decidido e por quê.>"
 situacao: aberta
 generated:
   by: <ator>

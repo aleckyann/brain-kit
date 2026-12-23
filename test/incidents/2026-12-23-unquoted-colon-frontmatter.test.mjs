@@ -9,9 +9,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { KIT_ROOT } from '../../src/version.mjs';
 import { EXIT } from '../../src/exit-codes.mjs';
+import { runSpecRules } from '../../src/rules/spec.mjs';
+import { walkVault } from '../../src/vault.mjs';
 import { makeVault } from '../helpers/vault-fixture.mjs';
 
 const BIN = join(KIT_ROOT, 'bin', 'brain-kit.mjs');
@@ -32,4 +35,24 @@ test('a description with an unquoted colon fails validate as not conformant, eve
   assert.deepEqual(findings.filter((f) => f.level === 'must').map((f) => [f.id, f.file, f.line, f.params.key]), [['yaml-plain-colon', 'templates/template-decision.md', 3, 'description']]);
 
   assert.equal(validate('"<One sentence: what was decided and why.>"').status, EXIT.OK);
+});
+
+test('neither skeleton nor the example vault holds an unquoted colon', () => {
+  for (const vault of ['lang/pt-BR/vault', 'lang/en/vault', 'examples/minimal-vault']) {
+    const root = join(KIT_ROOT, vault);
+    const files = walkVault(root).filter((file) => file.endsWith('.md'));
+    assert.ok(files.some((file) => file.startsWith('templates/')), `${vault}: the templates were not read`);
+    const readFile = (file) => readFileSync(join(root, file), 'utf8').replace(/\r\n?/g, '\n');
+    const findings = runSpecRules(files, { root, config: {}, all: new Set(files), readFile });
+    assert.deepEqual(findings.filter((f) => f.id === 'yaml-plain-colon').map((f) => f.file), [], vault);
+  }
+});
+
+test('every text that tells an agent to write a note tells it to quote such a value', () => {
+  const says = { en: /value that holds a colon followed by a space goes in quotes/, 'pt-BR': /valor (?:do frontmatter )?que tenha dois-pontos seguidos de espaço vai entre aspas/ };
+  for (const [lang, rule] of Object.entries(says)) {
+    for (const file of ['prompts/curate.md', 'prompts/intraday.md', 'prompts/briefing.md', 'skills/curate-session.md', 'vault/CONVENTIONS.md']) {
+      assert.match(readFileSync(join(KIT_ROOT, 'lang', lang, file), 'utf8'), rule, `${lang}/${file}`);
+    }
+  }
 });
